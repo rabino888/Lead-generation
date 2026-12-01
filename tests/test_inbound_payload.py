@@ -59,6 +59,12 @@ def test_company_map_reads_about_when_description_is_absent():
     assert mapped["_sources"]["description"] == "about"
 
 
+def test_company_map_reads_employees_headcount():
+    payload = {"output": {"name": "Condis", "employees": 8600, "description": "Supermarkets"}}
+    mapped = map_object(payload, "company", source="treg.linkedin.company.profile")
+    assert mapped["employee_count"] == 8600
+
+
 def test_unmatched_post_keeps_the_received_paths():
     payload = {"output": {"elements": [{"id": "1", "author": {"name": "Ada"}}]}}
     inbound = map_inbound(payload, "post", source="harvestapi.linkedin.user.posts")

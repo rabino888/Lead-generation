@@ -65,7 +65,13 @@ FIELD_PATHS: dict[str, dict[str, tuple[str, ...]]] = {
         "linkedin_url": ("linkedin_url", "linkedinUrl", "url"),
         "description": ("description", "about", "summary", "tagline", "overview"),
         "industry": ("industry",),
-        "employee_count": ("employee_count", "staff_count", "employeeCount", "staffCount"),
+        "employee_count": (
+            "employee_count",
+            "employees",
+            "staff_count",
+            "employeeCount",
+            "staffCount",
+        ),
         "website": ("website", "website_url", "websiteUrl"),
     },
 }
