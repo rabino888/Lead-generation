@@ -1,0 +1,28 @@
+[
+  {
+    "publicIdentifier": "towhid-rahman",
+    "firstName": "Towhid",
+    "lastName": "Rahman",
+    "location": {
+      "linkedinText": "Los Angeles, California, United States"
+    },
+    "currentPosition": [
+      {
+        "title": "Staff Pharmacist",
+        "companyName": "CVS Health",
+        "companyLinkedinUrl": "https://www.linkedin.com/company/cvshealth"
+      }
+    ]
+  },
+  {
+    "linkedinUrl": "https://www.linkedin.com/in/hamidsharif",
+    "fullName": "Hamid R. Sharif",
+    "headline": "Backend Engineer",
+    "location": "Madrid, Community of Madrid, Spain",
+    "currentPosition": [
+      {
+        "companyName": "Example SA"
+      }
+    ]
+  }
+]

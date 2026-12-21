@@ -8,13 +8,16 @@ credentials.json
 *.json
 !package.json
 !examples/**/*.json
+!tests/**/*.json
 
 # Client data, runs, campaign outputs (local only)
 data/
 outputs/
 
-# Operator notes and client ICP docs (local only — not read by pipeline code)
-docs/
+# Operator notes and client ICP docs (local only — not read by pipeline code).
+# The tracked workflow note is the exception.
+docs/*
+!docs/lead-gen-workflow.md
 
 # Local dev server artifacts (logs, ad-hoc server scripts)
 server*

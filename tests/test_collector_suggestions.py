@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from agent.models import WebsiteAnalysis
 from agent.stages.website import build_outreach_prompt
 from agent.utils.collector_suggestions import (
@@ -301,7 +303,19 @@ def test_hiring_function_buckets_existing_titles():
     assert "tech_stack" not in row
 
 
+def _skip_without_golem_campaign() -> None:
+    needed = [
+        GOLEM / "campaign.json",
+        GOLEM / "collector_suggestions.json",
+        GOLEM / "enrichment_plan.json",
+        ROOT / "data" / "clients" / "golemui" / "lead_magnets" / "1.json",
+    ]
+    if any(not path.is_file() for path in needed):
+        pytest.skip("local campaign files are not in this checkout")
+
+
 def test_golem_prompt_omits_pitch_and_proof_line():
+    _skip_without_golem_campaign()
     context = load_collector_context(GOLEM)
     prompt = build_collector_prompt(context)
     assert context["pitch"]
@@ -315,6 +329,7 @@ def test_golem_prompt_omits_pitch_and_proof_line():
 
 
 def test_golem_suggestions_file_stays_proposed():
+    _skip_without_golem_campaign()
     doc = json.loads((GOLEM / "collector_suggestions.json").read_text(encoding="utf-8"))
     campaign = json.loads((GOLEM / "campaign.json").read_text(encoding="utf-8"))
     magnet = json.loads((ROOT / "data" / "clients" / "golemui" / "lead_magnets" / "1.json").read_text(encoding="utf-8"))
