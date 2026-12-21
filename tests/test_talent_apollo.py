@@ -278,7 +278,8 @@ def test_enrich_person_by_linkedin_fallback_name_org():
         )
     assert contact is not None
     assert contact.email == "ada@engines.dev"
-    assert get_credits_used() == 1
+    # Each people/match reveal floors at 1 credit, including the empty URL miss.
+    assert get_credits_used() == 2
 
 
 def test_enrich_person_by_linkedin_falls_through_when_url_match_has_no_email():
