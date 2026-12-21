@@ -175,8 +175,9 @@ tests/
 | [REQUIREMENTS.md](REQUIREMENTS.md) | Functional requirements |
 | [ROADMAP.md](ROADMAP.md) | Built vs planned |
 | [SECURITY.md](SECURITY.md) | Secrets and reporting |
+| [docs/lead-gen-workflow.md](docs/lead-gen-workflow.md) | Lead Gen flow, architecture, and Google Sheets schema (Spanish) |
 
-Optional local `docs/` (gitignored) may hold operator playbooks — not read by the pipeline.
+[docs/lead-gen-workflow.md](docs/lead-gen-workflow.md) is tracked. Other files under `docs/` stay local and gitignored. The pipeline does not read them.
 
 ## Security
 

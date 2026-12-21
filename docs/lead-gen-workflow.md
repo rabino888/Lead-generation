@@ -1,0 +1,419 @@
+# Flujo y arquitectura de Lead Gen
+
+Documento editable del pipeline de inteligencia de leads: cómo se busca, se enriquece y se entrega, y cómo se presenta el resultado para que otros agentes lo lean siempre igual.
+
+Los ejemplos usan arquetipos genéricos (pipeline B2B / recruitment, anuncios de un portal inmobiliario, negocios locales de Google Maps o del BORME, campañas de outreach seguidas en un CRM). Los datos de campaña viven en `data/` y no se versionan. Este archivo no incluye nombres de cliente, URLs de hojas, correos, teléfonos ni filas de leads.
+
+Cada pull request que cambie este documento añade una fila a la tabla [Cambios](#cambios).
+
+## 1. Visión general y mapa de herramientas
+
+Lead Gen convierte un brief y un ICP en una lista de leads contactables, con el coste de cada lista visible para el operador. El código es agnóstico de sector y de país. El vertical, la geografía y las reglas de encaje viven en los JSON de la campaña, no en valores por defecto del código.
+
+Hay dos embudos en el mismo repositorio:
+
+- **Empresa** (`company_outreach`): semillas de empresa, match de ICP, Apollo para el decisor, enriquecimiento de web y LinkedIn, score, QA y segmentos.
+- **Talento** (`talent_search`): semillas de personas, deduplicación, match, perfil, email y teléfono. No sustituye al embudo de empresa.
+
+Superficies de operador:
+
+| Superficie | Qué hace |
+|---|---|
+| `GET /builder` | Crea cliente, ICP y campaña. Activa módulos de enriquecimiento y estima el coste por lead. Guarda `enrichment_plan.json`. |
+| `scripts/stage_*.py` y `scripts/run_deterministic_campaign.py` | Ejecutan el embudo por etapas y dejan un CSV inspeccionable en cada paso. |
+| `POST /run` | Misma tubería para semillas curadas o un CSV de Apollo ya exportado. El cuerpo lleva `sender` e `icp`. |
+| `GET /dashboard` | Libro de costes. Lo regeneran `scripts/build_cost_dashboard.py` y `scripts/serve_cost_dashboard.py`. |
+| `scripts/publish_audit_sheet.py` | Publica cada CSV de etapa en una pestaña de auditoría. |
+| `scripts/publish_campaign_sheet.py` | Publica la hoja de trabajo de la campaña (semillas, enriquecidos, log de lotes). |
+
+### Mapa del repositorio
+
+El paquete de aplicación es `agent/`. No hay un árbol `src/` de pipeline.
+
+```text
+main.py                         FastAPI: /run, /health, webhook de teléfono, /dashboard, /builder
+agent/pipeline.py               Orquestación de una ejecución (semillas curadas o CSV de Apollo)
+agent/models.py                 Modelos: ICP, semilla, contacto, lead, análisis web
+agent/stages/                   discovery, contacts, website, apollo_csv, report
+agent/integrations/             apollo, apify, firecrawl, treg, llm, sheets, drive
+agent/dashboard/                Rutas y estáticos del ledger y del builder
+agent/utils/                    Semillas, reglas ICP, puertas, score, segmentos, handoff, costes
+agent/webhooks/apollo_phone.py  Recepción opcional del webhook de teléfono
+scripts/                        CLIs de etapa, publicación a Sheets, dashboard, talento
+data/                           Local y gitignored: clients, ICPs, campañas, stages
+examples/                       Esquema de ejemplo del dashboard de costes
+tests/
+```
+
+Layout de una campaña (local):
+
+```text
+data/clients/{client_id}/
+  icps/{icp_id}/icp.json
+  campaigns/in_progress/{campaign_id}/
+    campaign.json              # apunta a icp_id
+    icp.json                   # copia de reglas para las herramientas de etapa
+    seed_sources.json
+    enrichment_plan.json
+    run_payload.json           # sender, oferta, ICP de runtime
+    stages/                    # 01_raw_seeds.csv … 08_outreach_segments.csv
+```
+
+`data/campaigns/{campaign_id}/` es un enlace de compatibilidad hacia esa carpeta. Ver [DATA-LAYOUT.md](../DATA-LAYOUT.md).
+
+### Herramientas externas
+
+```mermaid
+flowchart LR
+  subgraph repo [Lead-generation]
+    builder["Builder y dashboard"]
+    stages["scripts de etapa"]
+    integrations["agent/integrations"]
+  end
+
+  subgraph busqueda [Busqueda]
+    sheetsIn["CSV o semillas curadas"]
+    apifySearch["Apify SERP y Google Maps"]
+    liCompanies["Apify busqueda de empresas en LinkedIn"]
+  end
+
+  subgraph enriquece [Enriquecimiento]
+    apollo["Apollo personas, email y telefono"]
+    apifyWeb["Apify crawl de la web"]
+    firecrawl["Firecrawl opcional"]
+    treg["Treg perfil y posts de LinkedIn"]
+    llm["Gemini Flash y luego OpenAI mini"]
+  end
+
+  subgraph entrega [Entrega]
+    gsheets["Google Sheets y Drive"]
+    csvOut["CSV de etapa y handoff JSON"]
+  end
+
+  builder --> stages
+  stages --> integrations
+  sheetsIn --> stages
+  integrations --> apifySearch
+  integrations --> liCompanies
+  integrations --> apollo
+  integrations --> apifyWeb
+  integrations --> firecrawl
+  integrations --> treg
+  integrations --> llm
+  integrations --> gsheets
+  stages --> csvOut
+```
+
+| Herramienta | Papel en este repositorio |
+|---|---|
+| Google Sheets y Drive | Entrega de la pestaña `Leads`, registros `Dedup` y `ContactDedup`, hoja de campaña (`Seeds`, `Enriched`, `Batch Log`) y hoja de auditoría (una pestaña por etapa). Cuenta de servicio. |
+| Apify | Semillas: `apify/google-search-scraper` (un dominio registrable por resultado) y `compass/crawler-google-places` (negocios locales). Crawl web por defecto: `apify/website-content-crawler`. LinkedIn de empresa: `harvestapi/linkedin-company`. Perfil de persona: `apimaestro/linkedin-profile-detail`. Posts: `harvestapi/linkedin-profile-posts` (máximo 5). |
+| Treg | Enriquecimiento de LinkedIn cuando `LINKEDIN_ENRICH_PROVIDER=treg` (`TREG_TOKEN`): perfil, posts, ficha de empresa y empleos. El crawl de la web y Google Maps siguen en Apify. |
+| Apollo | Primera fuente de email personal y de `linkedin_url` del decisor. También enriquecimiento de organización y, si el plan lo activa, reveal de teléfono. El webhook de teléfono es un servicio aparte. |
+| Crawl web y LLM | El LLM solo analiza la web ya rastreada (`WEBSITE_PROVIDERS`: Gemini Flash y, si falla, OpenAI mini). No hay prefiltro ni cualificación por LLM. El modo `website_analysis_mode` es `full` o `hiring_first`. |
+| Firmografía de semillas Google | Solo con coincidencia de dominio. Un `employees: 0` de esa fuente significa tamaño desconocido. |
+
+Actores que no se vuelven a usar: `harvestapi/linkedin-profile-scraper`, `automation-lab/linkedin-company-scraper`, `afanasenko/linkedin-jobs-scraper`.
+
+Apollo `mixed_companies/search` no está registrado como fuente de semillas. Descubrir empresas por esa API cuesta mucho más que enriquecer una semilla ya elegida. Las fuentes de semilla de empresa son `csv_ingest`, `linkedin_companies`, `google_search` y `google_maps` (`agent/utils/seed_sources.py`). `linkedin_jobs` queda fuera del camino por defecto.
+
+## 2. Flujo paso a paso
+
+De la semilla a la entrega, el embudo de empresa escribe un CSV por etapa. Cada rechazo queda en su propio archivo para poder auditarlo.
+
+```mermaid
+flowchart TD
+  intake["Brief, icp.json, seed_sources.json, enrichment_plan.json"]
+  seed["Semilla: CSV, SERP, Maps o empresas de LinkedIn"]
+  s1["01_raw_seeds.csv"]
+  match["match_campaign_icp.py"]
+  s2["02_icp_matched.csv"]
+  r2["02_icp_rejected.csv"]
+  dedupe["stage_dedupe.py: dedupe y puerta pre-Apollo"]
+  s3["03_deduped.csv"]
+  r3["03_pre_apollo_rejected.csv"]
+  apollo["stage_apollo.py"]
+  s4["04_apollo_contactable.csv"]
+  r4["04_apollo_rejected.csv"]
+  enrich["stage_enrich.py: web, LinkedIn, modulos del plan"]
+  s5["05_enriched.csv"]
+  score["stage_score.py"]
+  s6["06_scored.csv"]
+  qa["stage_qa_flags.py"]
+  s7["07_qa_flags.csv"]
+  seg["stage_segment.py"]
+  s8["08_outreach_segments.csv"]
+  out["CSV de la ejecucion, hoja y handoff JSON"]
+
+  intake --> seed --> s1 --> match
+  match --> s2
+  match --> r2
+  s2 --> dedupe
+  dedupe --> s3
+  dedupe --> r3
+  s3 --> apollo
+  apollo --> s4
+  apollo --> r4
+  s4 --> enrich --> s5 --> score --> s6
+  s6 --> qa --> s7
+  s6 --> seg --> s8 --> out
+```
+
+| Paso | Script | Artefacto | Qué decide |
+|---|---|---|---|
+| 1. Semilla | `scripts/run_seed_source.py` | `01_raw_seeds.csv` | Una fila por empresa: nombre, web, ubicación, sector, URL de origen. SERP: un dominio registrable; los directorios, redes, portales de empleo y TLD de gobierno o educación salen por las exclusiones integradas. El resto de exclusiones va en `config.exclude_domains` de esa campaña. Maps exige web. |
+| 2. Match ICP | `scripts/match_campaign_icp.py` | `02_icp_matched.csv`, `02_icp_rejected.csv` | Reglas deterministas de `icp.json`: sector, tamaño, geo, títulos, keywords. Sin LLM. |
+| 3. Dedupe y puerta | `scripts/stage_dedupe.py` | `03_deduped.csv`, `03_pre_apollo_rejected.csv` | Dedupe del lote. Después, la puerta previa a Apollo: tamaño, megaempresa, reclutador y dominios ya intentados. También la comprobación de la web de la semilla. |
+| 4. Contacto | `scripts/stage_apollo.py` | `04_apollo_contactable.csv`, `04_apollo_rejected.csv` | Persona cuyo cargo encaja. `icp.contact_locations` filtra la ubicación de la persona. Sin persona en esa geo, la empresa sale. Un lead contactable lleva email personal revelado y `linkedin_url` devuelta por Apollo. Si falta el LinkedIn, se rechaza. `APOLLO_ALLOW_MISSING_DM_LINKEDIN=1` es la salida legacy. El CSV contactable se fusiona por email y no admite filas de solo email. |
+| 5. Enriquecimiento | `scripts/stage_enrich.py` | `05_enriched.csv` | Solo corre sobre contactables, y después de la deduplicación de contacto. Web (Apify por defecto, Firecrawl si `WEBSITE_CRAWLER=firecrawl`), carreras con un salto extra al ATS, perfil y posts del decisor, empleos de empresa si el plan los deja activos. El teléfono de Apollo solo si `modules.apollo_phone` es verdadero. |
+| 6. Score | `scripts/stage_score.py` | `06_scored.csv` | Solapamiento de keywords con `sender.services` y `target_pain_points`. En `hiring_first` el hiring sube el score. |
+| 7. QA | `scripts/stage_qa_flags.py` | `07_qa_flags.csv` | Banderas para revisión humana: score límite, desajuste de ubicación, ausencia de términos que encajen. |
+| 8. Segmentos | `scripts/stage_segment.py` | `08_outreach_segments.csv` | Agrupa por empresa, roles abiertos, seniority del comprador y tamaño frente al ICP. Los cubos de rol opcionales están en `icp.json` → `outreach_role_groups`. |
+| 9. Entrega | `agent/stages/report.py`, scripts de publicación | CSV de la ejecución, pestaña `Leads`, `{run_id}_handoff.json` | La deduplicación entre ejecuciones usa las pestañas `Dedup` (dominio) y `ContactDedup` (email o LinkedIn) antes de posts, crawl y score. |
+
+`scripts/run_deterministic_campaign.py` encadena estos pasos para semillas curadas. Los CLIs de etapa también se lanzan uno a uno.
+
+Módulos que el builder puede encender o apagar en `enrichment_plan.json`: email Apollo, perfil y posts de LinkedIn, crawl web, ficha y empleos de la empresa, posts de Facebook o Instagram, Meta Ads, teléfono Apollo. `icp_match` y `dedupe` van siempre. Un `extract` aceptado en el plan añade columnas de campaña (`collector_extracts`) sin tocar el código compartido.
+
+### Embudo de talento
+
+Las campañas con `campaign_type: talent_search` usan `scripts/run_talent_campaign.py` y `scripts/stage_talent_*.py`. El entregable es una persona contactable, no el intel de la web de una empresa.
+
+```mermaid
+flowchart LR
+  t1["T01_raw_people.csv"] --> t2["T02_deduped.csv"]
+  t2 --> t3["T03_icp_matched.csv"]
+  t3 --> t4["T04_profiles.csv"]
+  t4 --> t5["T05_apollo_contactable.csv"]
+  t5 --> t6["T06_phone_enriched.csv"]
+```
+
+Fuentes de semilla: `people_csv_ingest` y `linkedin_people`.
+
+### Contactabilidad
+
+Un lead de empresa se considera entregable cuando Apollo ha revelado el email personal y ha devuelto el LinkedIn del decisor. El descubrimiento de la empresa ocurre antes, con semillas web o CSV. El teléfono es un módulo aparte y asíncrono: `scripts/request_apollo_phone_reveals.py` y `scripts/import_apollo_phone_webhooks.py`.
+
+## 3. Transformación de datos y entrega a otros agentes
+
+Cada etapa aplana el registro un poco más. La fila que sale hacia otros agentes ya no es una semilla: es un lead con empresa, persona, prueba de origen y señales públicas.
+
+| Momento | Forma de la fila |
+|---|---|
+| Semilla | Empresa, web, ubicación, sector, `source_url`. Aún no hay persona. |
+| Tras Apollo | Se añaden nombre, cargo, email, estado del email y LinkedIn del decisor. Sin eso, la fila no sigue. |
+| Tras enriquecer | Se añaden resumen web, servicios, hiring, roles abiertos, perfil y posts, y el teléfono si el módulo estaba activo. |
+| Tras score, QA y segmento | Se añaden `lead_score`, `qa_flags` y columnas `segment_*` (empresa, rol, seniority, banda de tamaño, prioridad). |
+| Handoff | El CSV de la ejecución más `{run_id}_handoff.json`. |
+
+`agent/utils/campaign_handoff.py` escribe el JSON de handoff (`schema_version` `"1"`) junto al CSV. Lleva `campaign_id`, `run_id`, ruta del CSV, `sender`, `icp_machine` (el `icp.json`), `icp_runtime`, rutas de la campaña y un resumen (geo, bandas de tamaño, títulos, keywords, modo de análisis web, servicios y pain points del sender).
+
+```mermaid
+flowchart LR
+  subgraph leadgen [Lead Gen]
+    stages["stages 04 a 08"]
+    camp["campaign.json, icp.json, enrichment_plan.json, run_payload.json"]
+    handoff["run_id_handoff.json"]
+    sheet["Libro Google Sheets"]
+  end
+
+  subgraph consumidores [Agentes que leen la entrega]
+    email["TBO Email agent"]
+    social["Social Content bot"]
+  end
+
+  stages --> handoff
+  camp --> handoff
+  stages --> sheet
+  handoff --> email
+  sheet --> email
+  stages --> social
+  sheet --> social
+```
+
+### TBO Email agent
+
+Recibe la lista contactable y el contexto de campaña, no el encargo de volver a buscar empresas.
+
+- CSV de etapa más rico disponible: `06_scored.csv` o `08_outreach_segments.csv`, y el CSV de la ejecución que apunta `leads_csv` en el handoff.
+- JSON de campaña: `icp.json`, `campaign.json`, `run_payload.json`, `enrichment_plan.json`.
+- Handoff: `{run_id}_handoff.json`.
+- Campos que necesita para secuencias: `person.full_name`, `role`, `email`, `email_status`, `linkedin_url`, `language`, pain points, evidencia, score y las columnas `segment_*`.
+- El teléfono, si existe, va en `phones[0].e164` con `line_type` y `phone_source`.
+
+Lead Gen no redacta asuntos, cuerpos ni copys. El agente de email parte de hechos ya citados en la fila.
+
+### Social Content bot
+
+Recibe el contexto público de la cuenta, no la libreta de correos como canal principal.
+
+- Resumen y servicios de la web, URL de carreras, roles abiertos y si la empresa está contratando.
+- Titular, about y hasta cinco posts del decisor o de la empresa, más las URLs sociales que el crawl haya visto.
+- Esas columnas viven en `05_enriched.csv` y, en la hoja estandarizada, en las extensiones B2B y en `Sources & method`.
+
+Lead Gen no llama al bot. Deja los artefactos. El bot no debe lanzar un segundo crawl de las mismas URLs si la fila ya trae el fragmento y la fecha de recogida.
+
+### Alineación con `lead_record.schema.json`
+
+`lead_record.schema.json` es el contrato compartido entre agentes. Este repositorio no lo copia: los CSV de etapa usan nombres planos (`company_name`, `decision_maker_email`, …) porque así los escriben `agent/integrations/sheets.py` y `agent/stages/report.py`. La hoja de presentación usa las rutas del contrato como cabeceras, para que Email y Social Content lean una sola forma venga el lead de un pipeline B2B, de un portal o de un negocio local.
+
+| Ruta del contrato | Columna plana que escribe el embudo hoy |
+|---|---|
+| `lead_id` | `lead_id` |
+| `client_id` | `client_id` en `campaign.json` / `sender` (no siempre es columna del CSV) |
+| `lead_type` | `campaign_type`: `company_outreach` o `talent_search` |
+| `company.name` | `company_name` |
+| `display_name` | `company_name_humanized` |
+| `website` | `website` |
+| `industry` | `industry` |
+| `location` | `location` |
+| `generic_email` | `company_generic_email` |
+| `person.full_name` | `decision_maker_name` (talento: `full_name`) |
+| `role` | `decision_maker_title` |
+| `email` | `decision_maker_email` |
+| `email_status` | `decision_maker_email_status` |
+| `linkedin_url` | `decision_maker_linkedin` |
+| `phones[0].e164` | `decision_maker_direct_phone` o `decision_maker_mobile_phone`, normalizado a E.164 en la hoja |
+| `line_type` | Columna de presentación (móvil, fijo, centralita) |
+| `phone_source` | `apollo` cuando el reveal o el webhook aportan el número |
+| `source.system` | `lead_source` (`apollo`, `apify`, `manual`) más el id de `seed_sources.json` |
+| `collected_at` | `scraped_at` / `enriched_at` |
+| `confidence` | Derivada de `lead_score` e `icp_match_score`; no es un tercer score oculto |
+| `language` | `outreach_language` cuando la etapa lo ha rellenado |
+| `consent.lawful_basis` | Columna de presentación. La base jurídica la fija el operador de la campaña, no el crawler |
+| `suppression_checked` | Verdadero cuando la fila ha pasado `Dedup` y `ContactDedup` |
+| `status` | `enrichment_status` y, en la hoja, el estado de outreach |
+| `notes` | `qualification_notes` |
+
+Al publicar, se copian los valores planos a las rutas del contrato. No se inventan emails ni teléfonos para rellenar una ruta vacía.
+
+## 4. Esquema estandarizado de presentación en Google Sheets
+
+### Por qué una forma común, con sitio para cada vertical
+
+Email, Social Content y el CRM tienen que encontrar el mismo dato en la misma columna aunque el origen cambie: una empresa B2B con decisor, un anuncio de portal, un negocio de Maps o una sociedad publicada en el BORME. Si cada campaña inventa sus cabeceras, el agente siguiente rompe o mezcla campos.
+
+La flexibilidad no está en renombrar el núcleo. Está en tres sitios:
+
+- Columnas de extensión a la derecha del núcleo, solo las del arquetipo de esa campaña.
+- La pestaña `Notes / Strategy`, donde el operador escribe canal, exclusiones e hipótesis.
+- Los `extracts` de `enrichment_plan.json`, que añaden columnas de esa campaña sin cambiar las compartidas.
+
+Una campaña de pipeline B2B deja vacías las columnas `listing.*`. Una campaña de portal deja vacíos el hiring y el lead score. Las celdas vacías son válidas. Inventar un cero o un email genérico para “completar” la fila no lo es.
+
+### Pestañas estándar
+
+Un libro de entrega por campaña, con estas cinco pestañas en este orden. Las pestañas operativas (`Dedup`, `ContactDedup`, auditoría por etapa, `Seeds` / `Enriched` / `Batch Log`) siguen existiendo para el operador y no sustituyen a este libro.
+
+| Pestaña | Una fila es | Qué guarda |
+|---|---|---|
+| `Leads` | Un `lead_id` | Núcleo del contrato más las extensiones del arquetipo. Es la pestaña que los agentes leen primero. |
+| `Contacts` | Una persona | El bloque `person.*`, email, LinkedIn, teléfonos y `lead_id` de la cuenta. Hoy el embudo de empresa entrega un decisor por lead; la pestaña admite más de una persona cuando una pasada posterior las añada. |
+| `Outreach / CRM` | Un `lead_id` en un canal | `status`, canal (email, LinkedIn, teléfono, CRM), columnas `segment_*`, `suppression_checked`, fecha de entrega. Aquí no se pega el copy. |
+| `Sources & method` | Un `lead_id` | `source.system`, consulta o método en forma genérica, actor o API, `collected_at`, `confidence`, archivo de etapa. Sirve para citar la evidencia sin abrir `data/`. |
+| `Notes / Strategy` | Una campaña, o una nota por segmento | ICP en lenguaje llano, canal elegido, exclusiones, idioma, qué extensión de columnas usa el arquetipo. La escribe el operador. |
+
+La pestaña `Leads` que crea hoy `write_leads_to_sheet` usa las columnas planas de la tabla de la sección 3, más señales de hiring, web y score. Al adoptar este esquema, esa exportación toma las rutas del contrato como cabeceras núcleo y mueve el resto a las extensiones. Hasta ese cambio de código, la hoja generada y este esquema se reconcilian con la tabla de alineación.
+
+### Columnas núcleo
+
+Van en `Leads` de la columna A hacia la derecha, en este orden, una a una con `lead_record.schema.json`.
+
+| Columna | Contenido |
+|---|---|
+| `lead_id` | Identificador estable de la fila. Si el CSV ya lo trae, se conserva. |
+| `client_id` | Identificador interno del cliente dueño de la campaña. Sin el nombre comercial en el repo público. |
+| `lead_type` | `company`, `person`, `listing` o `local_business`, acorde al arquetipo. |
+| `company.name` | Razón o nombre comercial de la cuenta. |
+| `display_name` | Nombre legible para la hoja y para el asunto. En empresa, la forma humanizada. En un anuncio, el título del anuncio. |
+| `website` | Web canónica con esquema. Vacía solo si el arquetipo no tiene dominio (entonces `listing.url` o la URL de Maps cubren el enlace). |
+| `industry` | Sector o categoría. En Maps es la categoría del lugar. |
+| `location` | Ubicación principal en texto (ciudad, región, país). |
+| `generic_email` | Buzón de rol de la empresa, si aparece. No cuenta como email de decisor. |
+| `person.full_name` | Nombre de la persona. Vacío en un anuncio o un negocio local sin decisor. |
+| `role` | Cargo. |
+| `email` | Email personal revelado. Obligatorio para dar por contactable un lead de empresa. |
+| `email_status` | Estado que devolvió la fuente (`verified`, `extrapolated`, u otro valor de Apollo). |
+| `linkedin_url` | LinkedIn del decisor devuelto por Apollo en el embudo de empresa. |
+| `phones[0].e164` | Primer teléfono en E.164. |
+| `line_type` | `mobile`, `landline` o `switchboard`. |
+| `phone_source` | Quién aportó el número: `apollo`, `website`, `maps`. |
+| `source.system` | Sistema de origen: `apollo`, `apify`, `manual`, `maps`, `serp`, `portal`, `borme`. |
+| `collected_at` | Fecha y hora UTC de la recogida. |
+| `confidence` | Confianza de 0 a 100 alineada con el score de la etapa, o vacía si esa etapa no puntúa. |
+| `language` | Idioma de outreach (`es`, `en`, …). |
+| `consent.lawful_basis` | Base jurídica que el operador asigna a la campaña (interés legítimo, consentimiento, u otra que corresponda). El crawler no la infiere. |
+| `suppression_checked` | `true` / `false`. `true` cuando dominio y contacto han pasado los registros de supresión. |
+| `status` | `new`, `delivered`, `suppressed`, `rejected`, `needs_review`. |
+| `notes` | Nota corta de cualificación o de QA. Sin pegar el markdown interno de la campaña. |
+
+`Contacts` repite `lead_id`, `person.full_name`, `role`, `email`, `email_status`, `linkedin_url`, `phones[0].e164`, `line_type`, `phone_source` y `language`.
+
+`Outreach / CRM` repite `lead_id`, `status`, `suppression_checked` y añade canal, prioridad de segmento y fecha de entrega.
+
+`Sources & method` repite `lead_id`, `source.system`, `collected_at`, `confidence` y añade el método (por ejemplo `google_maps`, `google_search`, `csv_ingest`, `linkedin_companies`) y el nombre del CSV de etapa.
+
+### Extensiones opcionales por arquetipo
+
+Se añaden a la derecha del núcleo en `Leads`, y solo el bloque del arquetipo. El nombre de la columna es estable para que el agente pueda ignorar las que no usa.
+
+#### Pipeline B2B
+
+Cubre un SaaS B2B o un pipeline de recruitment: la cuenta es una empresa y el contacto es un decisor. El embudo de empresa ya rellena estas señales en el CSV de etapa.
+
+| Columna | De dónde sale hoy |
+|---|---|
+| `company_size` | Semilla o enriquecimiento de organización. `0` en la firmografía de una semilla Google significa desconocido, no una empresa de cero personas. |
+| `founded_year` | Enriquecimiento de organización. |
+| `company_is_hiring` | `yes`, `no` o vacío. |
+| `website_is_hiring` | Sonda de carreras. |
+| `website_open_roles` | Títulos vistos en la web o tras un salto al ATS. |
+| `company_open_jobs_count` | Conteo opcional de empleos. |
+| `company_open_jobs_summary` | Resumen corto de esos empleos. |
+| `icp_match_score` | Match determinista. |
+| `lead_score` | Solapamiento de keywords, con impulso de hiring si el modo es `hiring_first`. |
+| `pain_points` | `solvable_pain` / pain points frente a los servicios del sender. |
+| `pain_evidence` | Frase o URL interna de la evidencia. |
+| `qa_flags` | Contenido de `07_qa_flags.csv`. |
+
+#### Anuncios y portales
+
+Cubre un portal inmobiliario u otro tablón de anuncios. La unidad es el anuncio, no el dominio de una inmobiliaria. Estas columnas no las rellena el embudo de empresa; permanecen vacías en una campaña B2B.
+
+| Columna | Contenido |
+|---|---|
+| `listing.portal` | Nombre genérico del portal o del tipo de tablón. |
+| `listing.listing_id` | Id del anuncio en ese portal. |
+| `listing.url` | URL canónica del anuncio. |
+| `listing.sale_price` | Precio de venta, número, sin texto de moneda mezclado. La moneda va en `notes` o en una columna `listing.currency` si hace falta. |
+| `listing.monthly_rent` | Alquiler mensual, mismo criterio. |
+| `listing.municipality` | Municipio. |
+| `listing.zone` | Zona o barrio. |
+| `listing.advertiser` | Nombre del anunciante. |
+| `listing.advertiser_type` | `agency`, `private`, `developer` u otro valor cerrado. |
+| `listing.in_range` | `true` / `false`: el precio cae en el rango definido en el ICP de esa campaña. |
+| `listing.evidence_snippet` | Fragmento corto que justifica precio, zona o tipo. Sin copiar la ficha entera. |
+
+#### Negocio local, Google Maps y BORME
+
+Cubre un comercio o una sociedad local. Maps entra por Apify `compass/crawler-google-places`. Hoy la semilla que persiste el pipeline guarda nombre, web, categoría y dirección (`industry` y `location`). El resto de este bloque es de presentación: se rellena cuando la recogida de ese arquetipo lo trae, y se deja vacío en un pipeline B2B.
+
+| Columna | Contenido |
+|---|---|
+| `maps_url` | URL de la ficha de Google Maps. |
+| `rating` | Valoración numérica de la ficha. |
+| `review_count` | Número de reseñas. |
+| `social_profiles` | Redes públicas del negocio, separadas por espacio o en celdas `social_*` si hay más de una. |
+| `chain` | `true` / `false` si la ficha indica una cadena. |
+| `cnae` | Código CNAE cuando la fuente es un registro mercantil, no Maps. |
+| `borme_date` | Fecha de la publicación BORME. |
+| `capital` | Capital social publicado. Número, sin mezclar la moneda en la misma celda. |
+
+## Cambios
+
+Cada pull request que edite este archivo añade una fila al final de la tabla, con la fecha y un resumen de una línea. Las filas antiguas no se reescriben.
+
+| Fecha | Cambio |
+|---|---|
+| 14 dic 2026 | Versión inicial de diagramas del flujo Lead Gen. |
+| 21 dic 2026 | Documento editable en el repositorio y esquema estandarizado de Google Sheets. |
