@@ -360,7 +360,48 @@ def write_leads_to_sheet(
 
     sheet_url = f"https://docs.google.com/spreadsheets/d/{file_id}"
     log.info("Sheet written: %s | Folder: %s", sheet_url, folder_url)
+    if (os.environ.get("STANDARD_SHEET_EXPORT") or "").strip().lower() in ("1", "true", "yes"):
+        try:
+            _write_standard_tabs_for_leads(spreadsheet, qualified_leads, client_profile, run_id)
+        except Exception as exc:
+            log.warning("Standard 5-tab export skipped: %s", exc)
     return sheet_url, folder_url
+
+
+def _write_standard_tabs_for_leads(
+    spreadsheet,
+    qualified_leads: list[Lead],
+    client_profile: ClientProfile,
+    run_id: str,
+) -> None:
+    """Optional standardized tabs. Legacy flat Leads columns stay on sheet1."""
+    from agent.utils.stage_artifacts import lead_to_stage_row
+    from agent.utils.lead_record import rows_to_lead_records
+    from agent.utils.standard_sheet import build_standard_tabs
+
+    rows = [lead_to_stage_row(lead) for lead in qualified_leads]
+    records = rows_to_lead_records(
+        rows,
+        client_id=client_profile.client_id,
+        campaign_id=None,
+        run_id=run_id,
+    )
+    tabs = build_standard_tabs(records, source_rows=rows)
+    # Keep the legacy flat Leads tab; write the contract Leads tab as "Leads (schema)".
+    renamed = dict(tabs)
+    renamed["Leads (schema)"] = renamed.pop("Leads")
+    # write_standard_tabs_to_spreadsheet expects STANDARD_TABS names; write manually.
+    existing = {ws.title: ws for ws in spreadsheet.worksheets()}
+    for name, (headers, data) in renamed.items():
+        values = [headers] + data
+        if name in existing:
+            ws = existing[name]
+            ws.clear()
+        else:
+            ws = spreadsheet.add_worksheet(
+                title=name, rows=max(100, len(values) + 5), cols=max(26, len(headers))
+            )
+        ws.update(values, value_input_option="USER_ENTERED")
 
 
 def replace_leads_on_sheet(

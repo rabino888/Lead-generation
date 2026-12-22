@@ -74,7 +74,13 @@ python scripts/run_harness.py --demo
 ```
 
 That walks `seed_scrape → enrich → score → dedupe → export` on fictional
-companies, writes `summary.json`, and never asks the model what to do next.
+companies, writes `summary.json`, `lead_records.jsonl` (validated against
+`schemas/lead_record.schema.json`), a 5-tab workbook, and never asks the model
+what to do next.
+
+```bash
+python scripts/export_lead_records.py --demo --output-dir /tmp/lead-export
+```
 
 Pick a provider when you want the LLM to fill step JSON:
 

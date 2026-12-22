@@ -31,3 +31,5 @@ def test_demo_run_executes_steps_in_order(tmp_path, monkeypatch):
     assert summary["completed_steps"] == list(HARNESS_STEPS)
     assert (tmp_path / "run" / "export.csv").is_file()
     assert (tmp_path / "run" / "summary.json").is_file()
+    assert (tmp_path / "run" / "lead_records.jsonl").is_file()
+    assert (tmp_path / "run" / "standard_sheet.xlsx").is_file()

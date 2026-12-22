@@ -227,17 +227,41 @@ def _demo_dedupe(state: dict[str, Any], guard: SessionGuard) -> dict[str, Any]:
     return {"step": "dedupe", "kept": kept, "dropped": dropped, "notes": None}
 
 
-def _demo_export(state: dict[str, Any], guard: SessionGuard) -> dict[str, Any]:
-    kept = list(state.get("_kept_rows") or (state.get("dedupe") or {}).get("kept") or [])
-    out_dir: Path = state["output_dir"]
+def _canonical_export(
+    kept: list[dict[str, Any]],
+    out_dir: Path,
+    *,
+    client_id: str,
+    campaign_id: Optional[str] = None,
+    run_id: Optional[str] = None,
+) -> dict[str, Any]:
+    from agent.utils.standard_sheet import export_delivery
+
     csv_path = _write_csv(out_dir / "export.csv", kept)
+    delivery = export_delivery(
+        kept,
+        out_dir,
+        client_id=client_id,
+        campaign_id=campaign_id,
+        run_id=run_id,
+    )
     return {
         "step": "export",
         "lead_count": len(kept),
         "csv_path": str(csv_path),
         "summary_path": str(out_dir / "summary.json"),
+        "lead_records_jsonl": delivery["lead_records_jsonl"],
+        "standard_sheet_xlsx": delivery["standard_sheet_xlsx"],
         "notes": None,
     }
+
+
+def _demo_export(state: dict[str, Any], guard: SessionGuard) -> dict[str, Any]:
+    kept = list(state.get("_kept_rows") or (state.get("dedupe") or {}).get("kept") or [])
+    out_dir: Path = state["output_dir"]
+    sender = state.get("sender")
+    client_id = getattr(sender, "client_id", None) or "demo"
+    return _canonical_export(kept, out_dir, client_id=client_id, run_id=out_dir.name)
 
 
 DEMO_HANDLERS: dict[str, StepFn] = {
@@ -398,17 +422,18 @@ def _campaign_export(state: dict[str, Any], guard: SessionGuard) -> dict[str, An
     campaign = state.get("_campaign")
     kept = list(state.get("_kept_rows") or [])
     out_dir: Path = state["output_dir"]
-    csv_path = _write_csv(out_dir / "export.csv", kept)
+    client_id = campaign.campaign_id if campaign is not None else "campaign"
+    exported = _canonical_export(
+        kept,
+        out_dir,
+        client_id=client_id,
+        campaign_id=campaign.campaign_id if campaign is not None else None,
+        run_id=out_dir.name,
+    )
     if campaign is not None:
         campaign_csv = campaign.stages_dir / "harness_export.csv"
         _write_csv(campaign_csv, kept)
-    return {
-        "step": "export",
-        "lead_count": len(kept),
-        "csv_path": str(csv_path),
-        "summary_path": str(out_dir / "summary.json"),
-        "notes": None,
-    }
+    return exported
 
 
 CAMPAIGN_HANDLERS: dict[str, StepFn] = {

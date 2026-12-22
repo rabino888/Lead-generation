@@ -324,7 +324,7 @@ Lead Gen does not call the bot. It leaves the artifacts. The bot should not laun
 
 ### Alignment with `lead_record.schema.json`
 
-`lead_record.schema.json` is the shared contract between agents. This repository does not copy it: stage CSVs use flat names (`company_name`, `decision_maker_email`, …) because that is how `agent/integrations/sheets.py` and `agent/stages/report.py` write them. The presentation sheet uses the contract paths as headers, so Email and Social Content read one shape whether the lead comes from a B2B pipeline, a portal, or a local business.
+`schemas/lead_record.schema.json` is the shared contract between agents, copied from the canonical file. Stage CSVs still use flat names (`company_name`, `decision_maker_email`, …) because that is how the funnel writes them. `agent/utils/lead_record.py` maps those rows onto the contract and validates every emitted record. The harness `export` step, `scripts/export_lead_records.py`, and `agent/stages/report.py` write `lead_records.jsonl`. The presentation sheet uses the contract paths as headers, so Email and Social Content read one shape whether the lead comes from a B2B pipeline, a portal, or a local business.
 
 | Contract path | Flat column the funnel writes today |
 |---|---|
@@ -382,7 +382,7 @@ One delivery workbook per campaign, with these five tabs in this order. The oper
 | `Sources & method` | One `lead_id` | `source.system`, query or method in generic form, actor or API, `collected_at`, `confidence`, stage file. Used to cite the evidence without opening `data/`. |
 | `Notes / Strategy` | One campaign, or one note per segment | ICP in plain language, chosen channel, exclusions, language, which column extension the archetype uses. Written by the operator. |
 
-The `Leads` tab that `write_leads_to_sheet` creates today uses the flat columns from the table in section 4, plus hiring, website, and score signals. When this schema is adopted, that export takes the contract paths as core headers and moves the rest into the extensions. Until that code change, the generated sheet and this schema are reconciled with the alignment table.
+The legacy `write_leads_to_sheet` path still writes the flat operational `Leads` tab so existing exports keep working. The standardized exporter (`agent/utils/standard_sheet.py`) writes the five tabs with contract-path headers. `--demo` produces those CSV/XLSX artifacts offline. Set `STANDARD_SHEET_EXPORT=1` to add the same tabs onto a Google workbook without replacing the legacy flat sheet.
 
 ### Core columns
 
@@ -484,6 +484,7 @@ Each pull request that edits this file adds a row at the top, with the date and 
 
 | Date | Change |
 |---|---|
+| 22 Dec 2026 | Canonical `lead_record.schema.json` export and standardized 5-tab Google Sheet exporter implemented. |
 | 22 Dec 2026 | Harness implemented: code-defined steps, provider adapter, strict schemas, tool-call cap, dashboard controls. |
 | 22 Dec 2026 | English companion of the workflow document, with cross-links to the Spanish file. |
 | 22 Dec 2026 | Platform-agnostic harness with strict schemas, a hard tool-call limit, and a cost-per-lead focus. |

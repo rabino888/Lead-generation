@@ -46,6 +46,7 @@ def run(
         qualified_leads, partial_leads, client_profile, run_state, log
     )
     _write_outreach_handoff(csv_path, client_profile, run_state, log)
+    _write_canonical_delivery(csv_path, qualified_leads, client_profile, run_state, log)
 
     sheet_url = None
     folder_url = None
@@ -187,6 +188,37 @@ def _write_csv(
 
     log.info("CSV written: %s (%d rows)", csv_path, len(qualified) + len(partial))
     return csv_path
+
+
+def _write_canonical_delivery(
+    csv_path: str,
+    qualified_leads: list[Lead],
+    client_profile: ClientProfile,
+    run_state: RunState,
+    log: logging.Logger,
+) -> None:
+    """Write schema-validated lead_records.jsonl and the 5-tab workbook beside the run CSV."""
+    from agent.utils.stage_artifacts import lead_to_stage_row
+    from agent.utils.standard_sheet import export_delivery
+
+    if not qualified_leads:
+        return
+    out_dir = Path(csv_path).with_name(f"{run_state.run_id}_delivery")
+    try:
+        result = export_delivery(
+            [lead_to_stage_row(lead) for lead in qualified_leads],
+            out_dir,
+            client_id=client_profile.client_id,
+            campaign_id=run_state.campaign_id,
+            run_id=run_state.run_id,
+        )
+        log.info(
+            "Canonical delivery written: %s | %s",
+            result["lead_records_jsonl"],
+            result["standard_sheet_xlsx"],
+        )
+    except Exception as exc:
+        log.warning("Canonical lead-record export failed: %s", exc)
 
 
 def _write_outreach_handoff(

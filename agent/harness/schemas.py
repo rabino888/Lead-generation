@@ -127,6 +127,8 @@ class ExportOutput(StrictModel):
     lead_count: int = Field(ge=0)
     csv_path: Optional[str] = None
     summary_path: Optional[str] = None
+    lead_records_jsonl: Optional[str] = None
+    standard_sheet_xlsx: Optional[str] = None
     notes: Optional[str] = None
 
     @field_validator("step")

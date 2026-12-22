@@ -324,7 +324,7 @@ Lead Gen no llama al bot. Deja los artefactos. El bot no debe lanzar un segundo 
 
 ### Alineación con `lead_record.schema.json`
 
-`lead_record.schema.json` es el contrato compartido entre agentes. Este repositorio no lo copia: los CSV de etapa usan nombres planos (`company_name`, `decision_maker_email`, …) porque así los escriben `agent/integrations/sheets.py` y `agent/stages/report.py`. La hoja de presentación usa las rutas del contrato como cabeceras, para que Email y Social Content lean una sola forma venga el lead de un pipeline B2B, de un portal o de un negocio local.
+`schemas/lead_record.schema.json` es el contrato compartido entre agentes, copiado del archivo canónico. Los CSV de etapa siguen usando nombres planos (`company_name`, `decision_maker_email`, …) porque así los escribe el embudo. `agent/utils/lead_record.py` proyecta esas filas al contrato y valida cada registro emitido. El paso `export` del arnés, `scripts/export_lead_records.py` y `agent/stages/report.py` escriben `lead_records.jsonl`. La hoja de presentación usa las rutas del contrato como cabeceras, para que Email y Social Content lean una sola forma venga el lead de un pipeline B2B, de un portal o de un negocio local.
 
 | Ruta del contrato | Columna plana que escribe el embudo hoy |
 |---|---|
@@ -382,7 +382,7 @@ Un libro de entrega por campaña, con estas cinco pestañas en este orden. Las p
 | `Sources & method` | Un `lead_id` | `source.system`, consulta o método en forma genérica, actor o API, `collected_at`, `confidence`, archivo de etapa. Sirve para citar la evidencia sin abrir `data/`. |
 | `Notes / Strategy` | Una campaña, o una nota por segmento | ICP en lenguaje llano, canal elegido, exclusiones, idioma, qué extensión de columnas usa el arquetipo. La escribe el operador. |
 
-La pestaña `Leads` que crea hoy `write_leads_to_sheet` usa las columnas planas de la tabla de la sección 4, más señales de hiring, web y score. Al adoptar este esquema, esa exportación toma las rutas del contrato como cabeceras núcleo y mueve el resto a las extensiones. Hasta ese cambio de código, la hoja generada y este esquema se reconcilian con la tabla de alineación.
+La ruta legacy `write_leads_to_sheet` sigue escribiendo la pestaña operativa `Leads` con columnas planas, para no romper las exportaciones existentes. El exportador estandarizado (`agent/utils/standard_sheet.py`) escribe las cinco pestañas con cabeceras del contrato. `--demo` produce esos CSV/XLSX sin red. `STANDARD_SHEET_EXPORT=1` añade esas pestañas a un libro de Google sin sustituir la hoja plana legacy.
 
 ### Columnas núcleo
 
@@ -484,6 +484,7 @@ Cada pull request que edite este archivo añade una fila arriba, con la fecha y 
 
 | Fecha | Cambio |
 |---|---|
+| 22 dic 2026 | Exportación canónica `lead_record.schema.json` y exportador estandarizado de 5 pestañas implementados. |
 | 22 dic 2026 | Arnés implementado: pasos en código, adaptador de proveedores, esquemas estrictos, tope de tool calls y controles en el dashboard. |
 | 22 dic 2026 | Versión en inglés (`lead-gen-workflow.en.md`) y enlaces cruzados con el documento en español. |
 | 22 dic 2026 | Arnés agnóstico de plataforma con esquemas estrictos, límite duro de tool calls y enfoque de ahorro por lead. |
