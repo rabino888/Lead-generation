@@ -10,6 +10,10 @@ Cada pull request que cambie este documento añade una fila a la tabla [Cambios]
 
 Lead Gen convierte un brief y un ICP en una lista de leads contactables, con el coste de cada lista visible para el operador. El código es agnóstico de sector y de país. El vertical, la geografía y las reglas de encaje viven en los JSON de la campaña, no en valores por defecto del código.
 
+### Enfoque de lead magnet: ahorro por lead
+
+Este toolkit gratuito existe para **ahorrar dinero por lead**. Una IA local o en la nube, dejada a su aire, entra en bucles de búsqueda, relanza consultas y quema créditos de API y de enriquecimiento sin un tope visible. El arnés de la [sección 2](#2-arnés-de-orquestación-agnóstico-de-plataforma-platform-agnostic-orchestration-harness) fija el orden de los pasos en código, limita al modelo a rellenar un JSON por etapa y corta la sesión cuando se alcanza el máximo de llamadas a herramientas o de coste. El operador paga por una lista acotada.
+
 Hay dos embudos en el mismo repositorio:
 
 - **Empresa** (`company_outreach`): semillas de empresa, match de ICP, Apollo para el decisor, enriquecimiento de web y LinkedIn, score, QA y segmentos.
@@ -117,7 +121,67 @@ Actores que no se vuelven a usar: `harvestapi/linkedin-profile-scraper`, `automa
 
 Apollo `mixed_companies/search` no está registrado como fuente de semillas. Descubrir empresas por esa API cuesta mucho más que enriquecer una semilla ya elegida. Las fuentes de semilla de empresa son `csv_ingest`, `linkedin_companies`, `google_search` y `google_maps` (`agent/utils/seed_sources.py`). `linkedin_jobs` queda fuera del camino por defecto.
 
-## 2. Flujo paso a paso
+## 2. Arnés de orquestación agnóstico de plataforma (Platform-Agnostic Orchestration Harness)
+
+El arnés es la capa que ejecuta el embudo. El orden de los pasos, las transiciones y el corte de la sesión viven en código. El LLM no dirige la tubería: en cada etapa recibe un contexto acotado y devuelve un JSON que el arnés valida contra un esquema estricto. Si el JSON no encaja, el paso falla o se reintenta dentro del tope; el modelo no elige la siguiente acción ni lanza búsquedas por su cuenta.
+
+```mermaid
+flowchart TD
+  subgraph codigo [Pasos deterministas definidos en codigo]
+    seed["seed scrape"] --> enrich["enrich"] --> score["score"] --> dedupe["dedupe"] --> export["export"]
+  end
+
+  subgraph etapa [En cada etapa el LLM solo rellena un esquema]
+    ctx["Contexto acotado de la etapa"]
+    llm["LLM: JSON del esquema, sin elegir el siguiente paso"]
+    valid["Arnes valida el JSON"]
+    ctx --> llm --> valid
+  end
+
+  subgraph adapter [Capa adaptadora ligera]
+    thin["Thin adapter"]
+    openai["ChatGPT / OpenAI"]
+    claude["Claude / Anthropic"]
+    grok["Grok"]
+    gemini["Gemini"]
+    local["Ollama / vLLM"]
+    thin --> openai
+    thin --> claude
+    thin --> grok
+    thin --> gemini
+    thin --> local
+  end
+
+  subgraph corte [Limite duro y circuit breaker]
+    cap["Tope de tool calls y de coste por ejecucion"]
+    stop["Corte automatico de sesion"]
+    cap --> stop
+  end
+
+  seed --> ctx
+  enrich --> ctx
+  score --> ctx
+  llm --> thin
+  valid --> enrich
+  valid --> score
+  valid --> dedupe
+  stop -.-> seed
+  stop -.-> enrich
+  stop -.-> score
+  stop -.-> dedupe
+  stop -.-> export
+```
+
+| Pieza | Qué hace | Límite |
+|---|---|---|
+| Pasos deterministas | `seed scrape` → `enrich` → `score` → `dedupe` → `export`. El orden y las transiciones están en código (`scripts/stage_*.py`, `scripts/run_deterministic_campaign.py`). El embudo de empresa de la sección 3 instancia esas etapas con puertas extra (match ICP, Apollo, QA, segmentos); esas puertas también viven en código. | El prompt deja de decidir el siguiente paso. |
+| Esquemas estrictos por paso | En cada etapa el modelo recibe solo el contexto de esa etapa y devuelve un JSON. El arnés valida el JSON contra el esquema. Hoy el análisis web ya pide JSON (`call_llm` con `expect_json`). | El LLM queda limitado a rellenar el esquema: no decide la siguiente acción ni lanza búsquedas por su cuenta. |
+| Límite duro y corte de sesión | Tope máximo de llamadas a herramientas y de coste por ejecución. Al alcanzarse, el arnés corta la sesión (circuit breaker) para impedir bucles o búsquedas descontroladas que quemen créditos. El pipeline ya detiene una ejecución cuando se supera `LEAD_COST_CAP_USD`. | Al llegar al tope, la sesión se cierra. |
+| Capa adaptadora ligera | Un único contrato JSON hacia cualquier LLM: ChatGPT/OpenAI, Claude/Anthropic, Grok, Gemini, o un modelo local vía Ollama/vLLM. Cambiar de proveedor deja intactos el orden de los pasos y los esquemas. Hoy la etapa web usa `WEBSITE_PROVIDERS` (Gemini Flash y, si falla, OpenAI mini). | El pipeline habla con el adaptador, y el adaptador habla con el proveedor elegido. |
+
+El ahorro por lead sale de esas cuatro piezas juntas: menos llamadas, ninguna búsqueda improvisada y un corte automático cuando el presupuesto de la ejecución se agota.
+
+## 3. Flujo paso a paso
 
 De la semilla a la entrega, el embudo de empresa escribe un CSV por etapa. Cada rechazo queda en su propio archivo para poder auditarlo.
 
@@ -194,7 +258,7 @@ Fuentes de semilla: `people_csv_ingest` y `linkedin_people`.
 
 Un lead de empresa se considera entregable cuando Apollo ha revelado el email personal y ha devuelto el LinkedIn del decisor. El descubrimiento de la empresa ocurre antes, con semillas web o CSV. El teléfono es un módulo aparte y asíncrono: `scripts/request_apollo_phone_reveals.py` y `scripts/import_apollo_phone_webhooks.py`.
 
-## 3. Transformación de datos y entrega a otros agentes
+## 4. Transformación de datos y entrega a otros agentes
 
 Cada etapa aplana el registro un poco más. La fila que sale hacia otros agentes ya no es una semilla: es un lead con empresa, persona, prueba de origen y señales públicas.
 
@@ -287,7 +351,7 @@ Lead Gen no llama al bot. Deja los artefactos. El bot no debe lanzar un segundo 
 
 Al publicar, se copian los valores planos a las rutas del contrato. No se inventan emails ni teléfonos para rellenar una ruta vacía.
 
-## 4. Esquema estandarizado de presentación en Google Sheets
+## 5. Esquema estandarizado de presentación en Google Sheets
 
 ### Por qué una forma común, con sitio para cada vertical
 
@@ -313,7 +377,7 @@ Un libro de entrega por campaña, con estas cinco pestañas en este orden. Las p
 | `Sources & method` | Un `lead_id` | `source.system`, consulta o método en forma genérica, actor o API, `collected_at`, `confidence`, archivo de etapa. Sirve para citar la evidencia sin abrir `data/`. |
 | `Notes / Strategy` | Una campaña, o una nota por segmento | ICP en lenguaje llano, canal elegido, exclusiones, idioma, qué extensión de columnas usa el arquetipo. La escribe el operador. |
 
-La pestaña `Leads` que crea hoy `write_leads_to_sheet` usa las columnas planas de la tabla de la sección 3, más señales de hiring, web y score. Al adoptar este esquema, esa exportación toma las rutas del contrato como cabeceras núcleo y mueve el resto a las extensiones. Hasta ese cambio de código, la hoja generada y este esquema se reconcilian con la tabla de alineación.
+La pestaña `Leads` que crea hoy `write_leads_to_sheet` usa las columnas planas de la tabla de la sección 4, más señales de hiring, web y score. Al adoptar este esquema, esa exportación toma las rutas del contrato como cabeceras núcleo y mueve el resto a las extensiones. Hasta ese cambio de código, la hoja generada y este esquema se reconcilian con la tabla de alineación.
 
 ### Columnas núcleo
 
@@ -411,9 +475,10 @@ Cubre un comercio o una sociedad local. Maps entra por Apify `compass/crawler-go
 
 ## Cambios
 
-Cada pull request que edite este archivo añade una fila al final de la tabla, con la fecha y un resumen de una línea. Las filas antiguas no se reescriben.
+Cada pull request que edite este archivo añade una fila arriba, con la fecha y un resumen de una línea. La más reciente va primero. Las filas antiguas no se reescriben.
 
 | Fecha | Cambio |
 |---|---|
-| 14 dic 2026 | Versión inicial de diagramas del flujo Lead Gen. |
+| 22 dic 2026 | Arnés agnóstico de plataforma con esquemas estrictos, límite duro de tool calls y enfoque de ahorro por lead. |
 | 21 dic 2026 | Documento editable en el repositorio y esquema estandarizado de Google Sheets. |
+| 14 dic 2026 | Versión inicial de diagramas del flujo Lead Gen. |
