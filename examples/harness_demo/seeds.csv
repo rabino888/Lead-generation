@@ -1,0 +1,4 @@
+company_name,website,location,industry,source_url
+Northwind Analytics,https://northwind-analytics.example,"Austin, US",B2B software,https://example.com/directory/northwind
+Harbor & Pine Logistics,https://harborpine.example,"Rotterdam, NL",logistics,https://example.com/directory/harborpine
+Cedar Clinic Group,https://cedarclinic.example,"Manchester, UK",healthcare services,https://example.com/directory/cedar

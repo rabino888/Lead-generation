@@ -9,6 +9,7 @@ credentials.json
 !package.json
 !examples/**/*.json
 !tests/**/*.json
+!schemas/**/*.json
 
 # Client data, runs, campaign outputs (local only)
 data/

@@ -45,6 +45,9 @@ def _post(
     params: Optional[list[tuple[str, Any]]] = None,
 ) -> dict:
     """POST to Apollo API with retry on transient errors."""
+    from agent.harness.guard import record_external_call
+
+    record_external_call("apollo", estimated_usd=float(os.environ.get("APOLLO_CREDIT_USD", "0.02")), detail=endpoint)
     url = f"{APOLLO_BASE}/{endpoint}"
     with httpx.Client(timeout=30) as client:
         resp = client.post(url, json=payload or {}, params=params, headers=_headers())

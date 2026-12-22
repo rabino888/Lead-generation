@@ -1,0 +1,525 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:outreach:schema:lead-record:1.0.0",
+  "title": "Lead record",
+  "description": "One lead: a person, a company, or a listing. Phones, provenance, confidence, and consent sit on the record so the same file can move between tools. Phone numbers are copied from a source and never invented. schema_version 1.0.0.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "lead_id",
+    "client_id",
+    "lead_type",
+    "phones",
+    "source",
+    "consent",
+    "confidence",
+    "dedup_keys"
+  ],
+  "properties": {
+    "schema_version": {
+      "$ref": "urn:outreach:schema:common:1.0.0#/$defs/schema_version"
+    },
+    "lead_id": {
+      "$ref": "urn:outreach:schema:common:1.0.0#/$defs/lead_id"
+    },
+    "client_id": {
+      "$ref": "urn:outreach:schema:common:1.0.0#/$defs/client_id"
+    },
+    "lead_type": {
+      "description": "person: a decision-maker at a company. company: the organisation is the lead. listing: a portal advert, including a private seller with no company.",
+      "enum": ["person", "company", "listing"]
+    },
+    "language": {
+      "description": "Language for outreach, ISO 639-1. Lead generation writes this as outreach_language.",
+      "anyOf": [
+        {"type": "string", "pattern": "^[a-z]{2}$"},
+        {"type": "null"}
+      ]
+    },
+    "person": {
+      "description": "Decision-maker. Absent when the lead has no person. role is this person's role only. Email is optional because some leads are phone-only.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "full_name": {
+          "description": "Name as collected (lead CSV decision_maker_name / full_name).",
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "first_name": {
+          "description": "Given name used as a greeting. Optional because the lead CSV stores a full name. Same value as campaign_handoff.leads[].first_name when both exist. Do not invent one.",
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "last_name": {"type": ["string", "null"], "minLength": 1},
+        "role": {
+          "description": "This decision-maker's job title (lead CSV decision_maker_title). Other people go in contacts[].",
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "email": {
+          "description": "Person email (lead CSV decision_maker_email / email). Omit or null when no address was collected. The campaign handoff still requires an email.",
+          "anyOf": [
+            {"$ref": "urn:outreach:schema:common:1.0.0#/$defs/email"},
+            {"type": "null"}
+          ]
+        },
+        "email_status": {
+          "description": "Verifier status from the source (lead CSV decision_maker_email_status).",
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "location": {
+          "description": "The person's location as one string (lead CSV decision_maker_location).",
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "linkedin_url": {
+          "description": "Person profile URL (lead CSV decision_maker_linkedin).",
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "linkedin_headline": {"type": ["string", "null"]},
+        "linkedin_about": {"type": ["string", "null"]},
+        "linkedin_post_summary": {
+          "description": "Short summary of recent posts (lead CSV decision_maker_linkedin_post_summary).",
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "company": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Company name (lead CSV company_name). Required for person and company leads. Not required for a listing.",
+          "type": "string",
+          "minLength": 1
+        },
+        "display_name": {
+          "description": "Humanized company name (lead CSV company_name_humanized). The content pipeline prefers this over name when it is present.",
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "website": {
+          "description": "Company website (lead CSV website).",
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "industry": {"type": ["string", "null"]},
+        "location": {
+          "description": "Company location as one string (lead CSV location).",
+          "type": ["string", "null"]
+        },
+        "size": {
+          "description": "Company size as reported, often a band such as 51-200 (lead CSV company_size).",
+          "type": ["string", "null"]
+        },
+        "founded_year": {"type": ["integer", "null"], "minimum": 1},
+        "linkedin_url": {
+          "description": "Company profile URL (lead CSV company_linkedin).",
+          "type": ["string", "null"]
+        },
+        "generic_email": {
+          "description": "Role address such as info@ (lead CSV company_generic_email). Not the person's email.",
+          "anyOf": [
+            {"$ref": "urn:outreach:schema:common:1.0.0#/$defs/email"},
+            {"type": "null"}
+          ]
+        },
+        "is_hiring": {"enum": ["yes", "no", "unknown", null]},
+        "open_jobs_count": {"type": ["integer", "null"], "minimum": 0},
+        "open_jobs_summary": {
+          "description": "lead CSV company_open_jobs_summary.",
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "listing": {
+      "description": "A portal advert. Required when lead_type is listing.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "portal": {"type": ["string", "null"], "minLength": 1},
+        "listing_id": {"type": ["string", "null"], "minLength": 1},
+        "url": {"type": ["string", "null"], "minLength": 1},
+        "title": {"type": ["string", "null"]},
+        "sale_price": {"type": ["number", "null"], "minimum": 0},
+        "monthly_rent": {"type": ["number", "null"], "minimum": 0},
+        "currency": {
+          "description": "ISO 4217 currency code.",
+          "anyOf": [
+            {"type": "string", "pattern": "^[A-Z]{3}$"},
+            {"type": "null"}
+          ]
+        },
+        "town": {"type": ["string", "null"]},
+        "zone": {"type": ["string", "null"]},
+        "advertiser_name": {"type": ["string", "null"]},
+        "advertiser_type": {"enum": ["particular", "agency", null]},
+        "days_online": {"type": ["integer", "null"], "minimum": 0},
+        "price_drop": {
+          "description": "Drop in sale or rent price, in currency units. Null when no drop was recorded.",
+          "type": ["number", "null"]
+        },
+        "in_range": {"type": ["boolean", "null"]},
+        "evidence_snippet": {"type": ["string", "null"]}
+      }
+    },
+    "phones": {
+      "description": "Every number collected for this lead. Null when phones were not looked up. Do not add an entry for a number the source did not provide.",
+      "anyOf": [
+        {"type": "null"},
+        {"type": "array", "items": {"$ref": "#/$defs/phone"}}
+      ]
+    },
+    "contacts": {
+      "description": "People found besides the decision-maker in person.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "role": {"type": ["string", "null"]},
+          "phone": {
+            "anyOf": [
+              {"$ref": "urn:outreach:schema:common:1.0.0#/$defs/phone_number"},
+              {"type": "null"}
+            ]
+          },
+          "email": {
+            "anyOf": [
+              {"$ref": "urn:outreach:schema:common:1.0.0#/$defs/email"},
+              {"type": "null"}
+            ]
+          }
+        }
+      }
+    },
+    "field_provenance": {
+      "description": "How a named field was obtained. Keys are field paths such as person.email or listing.sale_price.",
+      "type": "object",
+      "additionalProperties": {"$ref": "#/$defs/provenance"}
+    },
+    "confidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["overall", "check_before_contact"],
+      "properties": {
+        "overall": {"enum": ["high", "medium", "low"]},
+        "by_field": {
+          "description": "Confidence for individual field paths.",
+          "type": "object",
+          "additionalProperties": {"enum": ["high", "medium", "low"]}
+        },
+        "check_before_contact": {
+          "description": "True when a person should confirm the lead before anyone calls or emails.",
+          "type": "boolean"
+        }
+      }
+    },
+    "dedup_keys": {
+      "description": "Keys used to recognise the same lead across runs. Null when that key was not collected.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["domain", "listing_id", "phone", "linkedin"],
+      "properties": {
+        "domain": {"type": ["string", "null"], "minLength": 1},
+        "listing_id": {"type": ["string", "null"], "minLength": 1},
+        "phone": {"type": ["string", "null"], "minLength": 1},
+        "linkedin": {"type": ["string", "null"], "minLength": 1}
+      }
+    },
+    "source": {
+      "description": "Where the lead came from. Columns this schema does not name stay in attributes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["system"],
+      "properties": {
+        "system": {
+          "description": "System that produced the lead. Use other and set tool when the system is not in this list.",
+          "enum": [
+            "apollo",
+            "apify",
+            "manual",
+            "treg",
+            "idealista",
+            "fotocasa",
+            "borme",
+            "other",
+            "unknown"
+          ]
+        },
+        "tool": {
+          "description": "Tool or actor inside the system. Required when system is other.",
+          "type": "string",
+          "minLength": 1
+        },
+        "record_id": {
+          "description": "Person id in the source system (lead CSV decision_maker_apollo_person_id).",
+          "type": ["string", "null"]
+        },
+        "organization_id": {
+          "description": "Company id in the source system.",
+          "type": ["string", "null"]
+        },
+        "run_id": {"type": ["string", "null"]},
+        "campaign_id": {
+          "$ref": "urn:outreach:schema:common:1.0.0#/$defs/campaign_id"
+        },
+        "collected_at": {
+          "description": "When the lead was collected (lead CSV scraped_at), as ISO 8601 with an offset.",
+          "anyOf": [
+            {"$ref": "urn:outreach:schema:common:1.0.0#/$defs/timestamp"},
+            {"type": "null"}
+          ]
+        },
+        "input_mode": {
+          "enum": ["curated_seeds", "apollo_csv", "maps", "portal", "registry", null]
+        },
+        "attributes": {
+          "description": "Remaining source columns. Each value is a scalar or an array of scalars. Lists are kept as arrays, not joined.",
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {"type": ["string", "number", "boolean", "null"]},
+              {
+                "type": "array",
+                "items": {"type": ["string", "number", "boolean", "null"]}
+              }
+            ]
+          }
+        }
+      }
+    },
+    "enrichment": {
+      "description": "Signals the content pipeline reads. List fields are arrays here; the lead CSV joins them with '; '. status is the only enrichment status; the lead CSV column enrichment_status maps here.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {"enum": ["complete", "partial", "failed", "unknown"]},
+        "pain_points": {
+          "description": "lead CSV solvable_pain, which the content pipeline reads as pain_points.",
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "pain_point_evidence": {
+          "description": "lead CSV pain_evidence.",
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "opportunities": {"type": "array", "items": {"type": "string"}},
+        "website_summary": {"type": ["string", "null"]},
+        "website_open_roles": {
+          "description": "lead CSV website_open_roles, split on '; '.",
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "website_is_hiring": {
+          "description": "lead CSV website_is_hiring. The content model names the same idea website_hiring_signals.",
+          "enum": ["yes", "no", "unknown", null]
+        },
+        "hiring_signals": {
+          "description": "lead CSV hiring_signals, split on '; '.",
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "qualification_notes": {"type": ["string", "null"]},
+        "scores": {
+          "description": "Qualification scores. icp_match_score and lead_score are the two the content pipeline lifts.",
+          "type": "object",
+          "properties": {
+            "icp_match_score": {"type": ["number", "string", "null"]},
+            "lead_score": {"type": ["number", "string", "null"]}
+          },
+          "additionalProperties": {"type": ["number", "string", "null"]}
+        },
+        "cost_usd": {
+          "description": "lead CSV enrichment_cost_usd.",
+          "type": ["number", "null"],
+          "minimum": 0
+        }
+      }
+    },
+    "consent": {
+      "description": "Opt-out, lawful basis, and suppression-list check. unknown is not opt-in.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": {"enum": ["unknown", "opted_in", "opted_out"]},
+        "lawful_basis": {
+          "description": "Why this lead may be contacted. Null when it has not been recorded.",
+          "enum": [
+            "legitimate_interest",
+            "consent",
+            "contract",
+            "legal_obligation",
+            "vital_interests",
+            "public_task",
+            "unknown",
+            null
+          ]
+        },
+        "suppression_checked": {
+          "description": "Result of checking a do-not-contact list, such as Spain's Lista Robinson. Null when no list was checked.",
+          "anyOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["list", "status"],
+              "properties": {
+                "list": {
+                  "description": "List that was checked, such as lista_robinson.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "status": {"enum": ["clear", "listed", "not_checked"]},
+                "checked_at": {
+                  "anyOf": [
+                    {"$ref": "urn:outreach:schema:common:1.0.0#/$defs/timestamp"},
+                    {"type": "null"}
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "opted_out_at": {
+          "anyOf": [
+            {"$ref": "urn:outreach:schema:common:1.0.0#/$defs/timestamp"},
+            {"type": "null"}
+          ]
+        },
+        "opt_out_channel": {
+          "description": "Channel of the opt-out. Null when there was no opt-out or the channel was not recorded.",
+          "enum": ["email", "phone", "linkedin", "sms", "whatsapp", "other", null]
+        },
+        "notes": {"type": ["string", "null"]}
+      }
+    }
+  },
+  "$defs": {
+    "phone": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "belongs_to"],
+      "anyOf": [
+        {"required": ["raw"], "properties": {"raw": {"type": "string", "minLength": 1}}},
+        {"required": ["e164"], "properties": {"e164": {"type": "string", "minLength": 1}}}
+      ],
+      "properties": {
+        "kind": {
+          "description": "How the source labeled the number. direct and mobile are the lead CSV decision-maker columns. company is the switchboard. portal_contact is a number printed on a listing.",
+          "enum": ["direct", "mobile", "company", "portal_contact"]
+        },
+        "line_type": {
+          "description": "Network type, separate from kind and from who owns the number.",
+          "enum": ["mobile", "landline", "voip", "unknown", null]
+        },
+        "source": {"type": ["string", "null"]},
+        "source_url": {"type": ["string", "null"]},
+        "tool": {"type": ["string", "null"]},
+        "retrieved_at": {
+          "anyOf": [
+            {"$ref": "urn:outreach:schema:common:1.0.0#/$defs/timestamp"},
+            {"type": "null"}
+          ]
+        },
+        "is_call_tracking": {
+          "description": "True when the number is a portal or call-tracking line. Those numbers are not used for outreach.",
+          "type": ["boolean", "null"]
+        },
+        "country": {
+          "description": "ISO 3166-1 alpha-2 country of the number.",
+          "anyOf": [
+            {"type": "string", "pattern": "^[A-Z]{2}$"},
+            {"type": "null"}
+          ]
+        },
+        "raw": {
+          "description": "Number as collected. Do not invent or reformat it into e164.",
+          "anyOf": [
+            {"$ref": "urn:outreach:schema:common:1.0.0#/$defs/phone_number"},
+            {"type": "null"}
+          ]
+        },
+        "e164": {
+          "description": "E.164 form when the source provided it or it was normalized without guessing a country. Otherwise null.",
+          "anyOf": [
+            {"type": "string", "pattern": "^\\+[1-9][0-9]{6,14}$"},
+            {"type": "null"}
+          ]
+        },
+        "confidence": {"enum": ["high", "medium", "low", null]},
+        "verified": {"type": ["boolean", "null"]},
+        "belongs_to": {
+          "description": "Who the number belongs to, separate from kind.",
+          "enum": ["person", "company", "listing"]
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source"],
+      "properties": {
+        "source": {"type": "string", "minLength": 1},
+        "source_url": {"type": ["string", "null"]},
+        "tool": {"type": ["string", "null"]},
+        "retrieved_at": {
+          "anyOf": [
+            {"$ref": "urn:outreach:schema:common:1.0.0#/$defs/timestamp"},
+            {"type": "null"}
+          ]
+        },
+        "cost_usd": {"type": ["number", "null"], "minimum": 0}
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {"lead_type": {"const": "person"}},
+        "required": ["lead_type"]
+      },
+      "then": {
+        "required": ["person", "company"],
+        "properties": {"company": {"required": ["name"]}}
+      }
+    },
+    {
+      "if": {
+        "properties": {"lead_type": {"const": "company"}},
+        "required": ["lead_type"]
+      },
+      "then": {
+        "required": ["company"],
+        "properties": {"company": {"required": ["name"]}}
+      }
+    },
+    {
+      "if": {
+        "properties": {"lead_type": {"const": "listing"}},
+        "required": ["lead_type"]
+      },
+      "then": {"required": ["listing"]}
+    },
+    {
+      "if": {
+        "properties": {
+          "source": {
+            "properties": {"system": {"const": "other"}},
+            "required": ["system"]
+          }
+        },
+        "required": ["source"]
+      },
+      "then": {"properties": {"source": {"required": ["tool"]}}}
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:outreach:schema:common:1.0.0",
+  "title": "Shared outreach field definitions",
+  "description": "Definitions reused by the lead record, the campaign copy handoff, and the touchpoint record. This file is not itself a document.",
+  "$defs": {
+    "schema_version": {
+      "description": "Semver of the document schema. 1.0.0 is the first shared version.",
+      "const": "1.0.0"
+    },
+    "lead_id": {
+      "description": "Stable id for the lead. An id already assigned is kept. A new id never uses a person's name or email. Prefer {nn}-{listing_id} when the lead is a listing, otherwise {nn}-{domain}. If neither exists, use {nn}-{company}. The last resort is {nn}-lead.",
+      "type": "string",
+      "minLength": 1
+    },
+    "client_id": {
+      "description": "Client the record belongs to. Opaque id, not a display name.",
+      "type": "string",
+      "minLength": 1
+    },
+    "campaign_id": {
+      "description": "Campaign the record belongs to. This is the shared campaign id, not a sending-platform id.",
+      "type": "string",
+      "minLength": 1
+    },
+    "email": {
+      "type": "string",
+      "format": "email",
+      "minLength": 3
+    },
+    "phone_number": {
+      "description": "A phone number that was collected from a source. Do not invent, pad, or guess one. An unknown number is null, not an empty string.",
+      "type": "string",
+      "minLength": 1
+    },
+    "timestamp": {
+      "description": "ISO 8601 date-time with a UTC designator or a numeric offset.",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+    }
+  }
+}

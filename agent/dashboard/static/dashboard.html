@@ -29,6 +29,54 @@
     <p class="sub" id="page-sub"></p>
     <p class="brand-mark" id="brand-mark" hidden>LEAD GENERATION</p>
   </header>
+  <section class="panel harness-panel" id="harness-panel" aria-label="Lead harness">
+    <div class="panel-head">
+      <h2>Save time &amp; money per lead</h2>
+      <span class="hint">Deterministic steps · any LLM · hard tool-call cap</span>
+    </div>
+    <p class="note harness-lead">The harness runs <code>seed_scrape → enrich → score → dedupe → export</code> in code. The model only fills JSON for the current step. Hitting the cap stops the session and keeps partial output.</p>
+    <form id="harness-form" class="harness-form">
+      <label>Mode
+        <select name="mode" id="harness-mode">
+          <option value="demo">Demo (offline)</option>
+          <option value="campaign">Existing campaign</option>
+        </select>
+      </label>
+      <label>Campaign id
+        <input type="text" name="campaign_id" id="harness-campaign" placeholder="my_campaign" autocomplete="off">
+      </label>
+      <label>LLM provider
+        <select name="provider" id="harness-provider">
+          <option value="mock">Demo / mock (no key)</option>
+          <option value="openai">OpenAI / ChatGPT</option>
+          <option value="anthropic">Anthropic / Claude</option>
+          <option value="xai">xAI / Grok</option>
+          <option value="gemini">Google / Gemini</option>
+          <option value="ollama">Ollama (local)</option>
+          <option value="vllm">vLLM (local)</option>
+          <option value="lmstudio">LM Studio (local)</option>
+        </select>
+      </label>
+      <label>Max tool calls
+        <input type="number" name="max_tool_calls" id="harness-max-calls" min="1" max="500" value="40">
+      </label>
+      <label>Spend cap USD (optional)
+        <input type="number" name="max_spend_usd" id="harness-max-spend" min="0" step="0.01" placeholder="e.g. 2.00">
+      </label>
+      <label class="harness-check">
+        <input type="checkbox" id="harness-use-llm"> Fill step JSON with the chosen LLM
+      </label>
+      <div class="harness-actions">
+        <button type="submit" class="btn primary" id="harness-run">Run harness</button>
+      </div>
+    </form>
+    <dl class="harness-status" id="harness-status">
+      <div><dt>Status</dt><dd id="harness-status-value">idle</dd></div>
+      <div><dt>Step</dt><dd id="harness-step-value">—</dd></div>
+      <div><dt>Calls</dt><dd id="harness-calls-value">0 / 40</dd></div>
+      <div><dt>Stop reason</dt><dd id="harness-stop-value">—</dd></div>
+    </dl>
+  </section>
   <main id="view"></main>
   <footer>
     <p>Built from <code>data/clients/*/campaigns/</code> cost logs (legacy
@@ -2201,6 +2249,68 @@
   window.addEventListener('hashchange', function () {
     navigate(parseHash(location.hash), true);
   });
+
+  function renderHarnessStatus(payload) {
+    if (!payload) return;
+    const statusEl = document.getElementById('harness-status-value');
+    const stepEl = document.getElementById('harness-step-value');
+    const callsEl = document.getElementById('harness-calls-value');
+    const stopEl = document.getElementById('harness-stop-value');
+    if (statusEl) statusEl.textContent = payload.status || 'idle';
+    if (stepEl) stepEl.textContent = payload.current_step || ((payload.completed_steps || []).slice(-1)[0]) || '—';
+    if (callsEl) callsEl.textContent = String(payload.calls_used || 0) + ' / ' + String(payload.max_tool_calls || 40);
+    if (stopEl) stopEl.textContent = payload.stop_reason || '—';
+  }
+
+  function pollHarness(runId) {
+    const url = runId ? ('/dashboard/api/harness/status?run_id=' + encodeURIComponent(runId)) : '/dashboard/api/harness/status';
+    fetch(url).then((r) => r.json()).then((payload) => {
+      renderHarnessStatus(payload);
+      if (payload && payload.status === 'running') {
+        setTimeout(function () { pollHarness(payload.run_id || runId); }, 700);
+      }
+    }).catch(function () {});
+  }
+
+  const harnessForm = document.getElementById('harness-form');
+  if (harnessForm) {
+    fetch('/dashboard/api/harness').then((r) => r.json()).then((cfg) => {
+      if (cfg && cfg.max_tool_calls) {
+        const calls = document.getElementById('harness-max-calls');
+        if (calls && !calls.value) calls.value = cfg.max_tool_calls;
+      }
+      if (cfg && cfg.latest && cfg.latest.status === 'running') renderHarnessStatus(cfg.latest);
+    }).catch(function () {});
+    harnessForm.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      const btn = document.getElementById('harness-run');
+      if (btn) btn.disabled = true;
+      const spendRaw = (document.getElementById('harness-max-spend') || {}).value;
+      const body = {
+        mode: (document.getElementById('harness-mode') || {}).value || 'demo',
+        campaign_id: ((document.getElementById('harness-campaign') || {}).value || '').trim(),
+        provider: (document.getElementById('harness-provider') || {}).value || 'mock',
+        max_tool_calls: Number((document.getElementById('harness-max-calls') || {}).value || 40),
+        max_spend_usd: spendRaw ? Number(spendRaw) : null,
+        use_llm: !!(document.getElementById('harness-use-llm') || {}).checked
+      };
+      try {
+        const res = await fetch('/dashboard/api/harness/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        const data = await res.json().catch(function () { return {}; });
+        if (!res.ok) throw new Error(data.detail || ('HTTP ' + res.status));
+        renderHarnessStatus(data.latest || { status: 'running' });
+        pollHarness((data.latest && data.latest.run_id) || null);
+      } catch (err) {
+        renderHarnessStatus({ status: 'failed', stop_reason: err && err.message ? err.message : String(err) });
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+  }
 
   const embedded = parseEmbedded();
   if (embedded) {
