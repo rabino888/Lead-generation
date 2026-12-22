@@ -1,5 +1,7 @@
 # Flujo y arquitectura de Lead Gen
 
+English: [docs/lead-gen-workflow.en.md](lead-gen-workflow.en.md)
+
 Documento editable del pipeline de inteligencia de leads: cómo se busca, se enriquece y se entrega, y cómo se presenta el resultado para que otros agentes lo lean siempre igual.
 
 Los ejemplos usan arquetipos genéricos (pipeline B2B / recruitment, anuncios de un portal inmobiliario, negocios locales de Google Maps o del BORME, campañas de outreach seguidas en un CRM). Los datos de campaña viven en `data/` y no se versionan. Este archivo no incluye nombres de cliente, URLs de hojas, correos, teléfonos ni filas de leads.
@@ -479,6 +481,7 @@ Cada pull request que edite este archivo añade una fila arriba, con la fecha y 
 
 | Fecha | Cambio |
 |---|---|
+| 22 dic 2026 | Versión en inglés (`lead-gen-workflow.en.md`) y enlaces cruzados con el documento en español. |
 | 22 dic 2026 | Arnés agnóstico de plataforma con esquemas estrictos, límite duro de tool calls y enfoque de ahorro por lead. |
 | 21 dic 2026 | Documento editable en el repositorio y esquema estandarizado de Google Sheets. |
 | 14 dic 2026 | Versión inicial de diagramas del flujo Lead Gen. |

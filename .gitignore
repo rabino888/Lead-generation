@@ -15,9 +15,10 @@ data/
 outputs/
 
 # Operator notes and client ICP docs (local only — not read by pipeline code).
-# The tracked workflow note is the exception.
+# The tracked workflow notes are the exception.
 docs/*
 !docs/lead-gen-workflow.md
+!docs/lead-gen-workflow.en.md
 
 # Local dev server artifacts (logs, ad-hoc server scripts)
 server*

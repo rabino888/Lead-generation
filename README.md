@@ -176,8 +176,9 @@ tests/
 | [ROADMAP.md](ROADMAP.md) | Built vs planned |
 | [SECURITY.md](SECURITY.md) | Secrets and reporting |
 | [docs/lead-gen-workflow.md](docs/lead-gen-workflow.md) | Lead Gen flow, architecture, and Google Sheets schema (Spanish) |
+| [docs/lead-gen-workflow.en.md](docs/lead-gen-workflow.en.md) | Lead Gen flow, architecture, and Google Sheets schema (English) |
 
-[docs/lead-gen-workflow.md](docs/lead-gen-workflow.md) is tracked. Other files under `docs/` stay local and gitignored. The pipeline does not read them.
+[docs/lead-gen-workflow.md](docs/lead-gen-workflow.md) and [docs/lead-gen-workflow.en.md](docs/lead-gen-workflow.en.md) are tracked. Other files under `docs/` stay local and gitignored. The pipeline does not read them.
 
 ## Security
 
