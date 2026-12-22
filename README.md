@@ -104,6 +104,9 @@ python scripts/serve_cost_dashboard.py --rebuild
 
 Open **http://127.0.0.1:8765/dashboard**. The harness panel sets provider, max
 tool calls, optional spend cap, and shows live step, calls used, and stop reason.
+After a finished or stopped run writes CSV artifacts, **Download CSV** fetches
+`GET /dashboard/api/harness/{run_id}/leads.csv` (optional `tab` for the other
+standard sheet tabs).
 
 ### 4. Create a campaign (portal)
 
