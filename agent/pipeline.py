@@ -17,6 +17,7 @@ from agent.integrations.llm import get_tokens_used, reset_tokens_used
 from agent.models import ClientProfile, InputMode, RunRequest, RunStatus
 from agent.stages import apollo_csv, contacts, discovery, report, website
 from agent.utils import run_tracker
+from agent.harness.guard import SessionKilled, maybe_enforce_from_env, raise_if_killed
 from agent.utils.cost_tracker import (
     CostCapBreached,
     get_cost_tracker,
@@ -58,6 +59,7 @@ async def run_pipeline(
     reset_tokens_used()
     reset_cost_tracker()
     init_cost_tracker(run_id, client_profile.client_id)
+    maybe_enforce_from_env(run_id)
     leadgen_mirror = attach_leadgen_mirror(log)
     raw_tokens = None
     campaign_id = (getattr(request, "campaign_id", None) or "").strip()
@@ -216,6 +218,16 @@ async def run_pipeline(
             partial_rejected=all_rejected,
             sheet_name=request.output_sheet_name,
         )
+    except SessionKilled as e:
+        _handle_session_kill(
+            run_id=run_id,
+            client_profile=client_profile,
+            exc=e,
+            log=log,
+            partial_leads=all_qualified,
+            partial_rejected=all_rejected,
+            sheet_name=request.output_sheet_name,
+        )
     except Exception as e:
         error_msg = f"{type(e).__name__}: {str(e)}"
         log.error("PIPELINE FAILED: %s\n%s", error_msg, traceback.format_exc())
@@ -232,6 +244,7 @@ def _raise_if_breached() -> None:
     tracker = get_cost_tracker()
     if tracker:
         tracker.raise_if_breached()
+    raise_if_killed()
 
 
 def _attach_website_analyses(leads: list, website_analyses: dict) -> None:
@@ -307,6 +320,58 @@ def _complete_pipeline(
     log.info("  Sheet: %s", sheet_url)
     log.info("  CSV:   %s", csv_path)
     log.info("=" * 60)
+
+
+def _handle_session_kill(
+    *,
+    run_id: str,
+    client_profile: ClientProfile,
+    exc: SessionKilled,
+    log,
+    partial_leads: list,
+    partial_rejected: list,
+    sheet_name: str | None,
+) -> None:
+    summary = exc.summary
+    log.error("=" * 60)
+    log.error("HARNESS SESSION KILLED — tool-call or spend cap")
+    log.error("  %s", summary.get("stop_reason"))
+    log.error(
+        "  Calls: %s / %s | spend est. $%s",
+        summary.get("calls_used"),
+        summary.get("max_tool_calls"),
+        summary.get("estimated_spend_usd"),
+    )
+    log.error("=" * 60)
+
+    sheet_url = None
+    csv_path = None
+    if partial_leads:
+        run_tracker.update_run(run_id, current_stage="report_partial")
+        state = run_tracker.get_run(run_id)
+        try:
+            sheet_url, csv_path, _ = report.run(
+                qualified_leads=partial_leads,
+                partial_leads=partial_rejected,
+                client_profile=client_profile,
+                run_state=state,
+                sheet_name=sheet_name,
+                logger=log,
+            )
+        except Exception as report_err:
+            log.error("Partial report failed after session kill: %s", report_err)
+
+    run_tracker.fail_run(
+        run_id,
+        summary.get("stop_reason", "Harness session killed"),
+        qualified_count=len(partial_leads),
+        partial_count=len(partial_rejected),
+        sheet_url=sheet_url,
+        csv_path=csv_path,
+        apollo_credits_used=get_credits_used(),
+        firecrawl_pages_crawled=get_pages_crawled(),
+        llm_tokens_used=get_tokens_used(),
+    )
 
 
 def _handle_cost_cap_breach(
@@ -441,6 +506,16 @@ async def _run_apollo_csv_pipeline(
         )
     except CostCapBreached as e:
         _handle_cost_cap_breach(
+            run_id=run_id,
+            client_profile=client_profile,
+            exc=e,
+            log=log,
+            partial_leads=leads,
+            partial_rejected=[],
+            sheet_name=request.output_sheet_name,
+        )
+    except SessionKilled as e:
+        _handle_session_kill(
             run_id=run_id,
             client_profile=client_profile,
             exc=e,

@@ -26,9 +26,10 @@ Superficies de operador:
 | Superficie | Qué hace |
 |---|---|
 | `GET /builder` | Crea cliente, ICP y campaña. Activa módulos de enriquecimiento y estima el coste por lead. Guarda `enrichment_plan.json`. |
+| `scripts/run_harness.py` | Ejecuta el arnés ya implementado: `seed_scrape → enrich → score → dedupe → export`, con proveedor, tope de tool calls y tope de coste. `--demo` no pide claves. |
 | `scripts/stage_*.py` y `scripts/run_deterministic_campaign.py` | Ejecutan el embudo por etapas y dejan un CSV inspeccionable en cada paso. |
 | `POST /run` | Misma tubería para semillas curadas o un CSV de Apollo ya exportado. El cuerpo lleva `sender` e `icp`. |
-| `GET /dashboard` | Libro de costes. Lo regeneran `scripts/build_cost_dashboard.py` y `scripts/serve_cost_dashboard.py`. |
+| `GET /dashboard` | Libro de costes y panel del arnés (proveedor, tope de llamadas, paso en vivo, motivo de parada). Lo regeneran `scripts/build_cost_dashboard.py` y `scripts/serve_cost_dashboard.py`. |
 | `scripts/publish_audit_sheet.py` | Publica cada CSV de etapa en una pestaña de auditoría. |
 | `scripts/publish_campaign_sheet.py` | Publica la hoja de trabajo de la campaña (semillas, enriquecidos, log de lotes). |
 
@@ -125,7 +126,9 @@ Apollo `mixed_companies/search` no está registrado como fuente de semillas. Des
 
 ## 2. Arnés de orquestación agnóstico de plataforma (Platform-Agnostic Orchestration Harness)
 
-El arnés es la capa que ejecuta el embudo. El orden de los pasos, las transiciones y el corte de la sesión viven en código. El LLM no dirige la tubería: en cada etapa recibe un contexto acotado y devuelve un JSON que el arnés valida contra un esquema estricto. Si el JSON no encaja, el paso falla o se reintenta dentro del tope; el modelo no elige la siguiente acción ni lanza búsquedas por su cuenta.
+El arnés está implementado en `agent/harness/` y es la capa que ejecuta el embudo. El orden de los pasos, las transiciones y el corte de la sesión viven en código. El LLM no dirige la tubería: en cada etapa recibe un contexto acotado y devuelve un JSON que el arnés valida contra un esquema estricto. Si el JSON no encaja, el paso falla o se reintenta dentro del tope; el modelo no elige la siguiente acción ni lanza búsquedas por su cuenta.
+
+CLI: `python scripts/run_harness.py --demo`. Dashboard: panel del arnés en `/dashboard`. Topes: `HARNESS_MAX_TOOL_CALLS` y, opcional, `HARNESS_MAX_SPEND_USD`. Proveedor: `LLM_PROVIDER`.
 
 ```mermaid
 flowchart TD
@@ -176,10 +179,10 @@ flowchart TD
 
 | Pieza | Qué hace | Límite |
 |---|---|---|
-| Pasos deterministas | `seed scrape` → `enrich` → `score` → `dedupe` → `export`. El orden y las transiciones están en código (`scripts/stage_*.py`, `scripts/run_deterministic_campaign.py`). El embudo de empresa de la sección 3 instancia esas etapas con puertas extra (match ICP, Apollo, QA, segmentos); esas puertas también viven en código. | El prompt deja de decidir el siguiente paso. |
-| Esquemas estrictos por paso | En cada etapa el modelo recibe solo el contexto de esa etapa y devuelve un JSON. El arnés valida el JSON contra el esquema. Hoy el análisis web ya pide JSON (`call_llm` con `expect_json`). | El LLM queda limitado a rellenar el esquema: no decide la siguiente acción ni lanza búsquedas por su cuenta. |
-| Límite duro y corte de sesión | Tope máximo de llamadas a herramientas y de coste por ejecución. Al alcanzarse, el arnés corta la sesión (circuit breaker) para impedir bucles o búsquedas descontroladas que quemen créditos. El pipeline ya detiene una ejecución cuando se supera `LEAD_COST_CAP_USD`. | Al llegar al tope, la sesión se cierra. |
-| Capa adaptadora ligera | Un único contrato JSON hacia cualquier LLM: ChatGPT/OpenAI, Claude/Anthropic, Grok, Gemini, o un modelo local vía Ollama/vLLM. Cambiar de proveedor deja intactos el orden de los pasos y los esquemas. Hoy la etapa web usa `WEBSITE_PROVIDERS` (Gemini Flash y, si falla, OpenAI mini). | El pipeline habla con el adaptador, y el adaptador habla con el proveedor elegido. |
+| Pasos deterministas | `seed scrape` → `enrich` → `score` → `dedupe` → `export`. El orden y las transiciones están en `agent/harness/steps.py` (`HARNESS_STEPS`). `scripts/run_harness.py` recorre esa tabla. El embudo de empresa de la sección 3 instancia esas etapas con puertas extra (match ICP, Apollo, QA, segmentos); esas puertas también viven en código. | El prompt deja de decidir el siguiente paso. |
+| Esquemas estrictos por paso | Cada paso tiene un modelo Pydantic v2 en `agent/harness/schemas.py` (`extra=forbid`). Claves de control como `next_step` o `tool_calls` se rechazan. Un JSON inválido admite como máximo 1–2 reparaciones, contadas contra el tope. | El LLM queda limitado a rellenar el esquema: no decide la siguiente acción ni lanza búsquedas por su cuenta. |
+| Límite duro y corte de sesión | `agent/harness/guard.py` cuenta cada llamada a LLM, Apollo, Apify, Firecrawl y Treg. Al alcanzar `HARNESS_MAX_TOOL_CALLS` o `HARNESS_MAX_SPEND_USD` se mata la sesión, se conservan los JSON parciales y `summary.json` anota llamadas usadas frente al tope, motivo de parada y coste/ahorro estimado. | Al llegar al tope, la sesión se cierra. |
+| Capa adaptadora ligera | `agent/integrations/llm_adapter.py` es un único `complete()` hacia ChatGPT/OpenAI, Claude/Anthropic, Grok, Gemini o un modelo local vía Ollama/vLLM/LM Studio. Si faltan credenciales, falla al momento. Si `LLM_PROVIDER` no está definido, la etapa web sigue usando `WEBSITE_PROVIDERS` (Gemini Flash y, si falla, OpenAI mini). | El pipeline habla con el adaptador, y el adaptador habla con el proveedor elegido. |
 
 El ahorro por lead sale de esas cuatro piezas juntas: menos llamadas, ninguna búsqueda improvisada y un corte automático cuando el presupuesto de la ejecución se agota.
 
@@ -481,6 +484,7 @@ Cada pull request que edite este archivo añade una fila arriba, con la fecha y 
 
 | Fecha | Cambio |
 |---|---|
+| 22 dic 2026 | Arnés implementado: pasos en código, adaptador de proveedores, esquemas estrictos, tope de tool calls y controles en el dashboard. |
 | 22 dic 2026 | Versión en inglés (`lead-gen-workflow.en.md`) y enlaces cruzados con el documento en español. |
 | 22 dic 2026 | Arnés agnóstico de plataforma con esquemas estrictos, límite duro de tool calls y enfoque de ahorro por lead. |
 | 21 dic 2026 | Documento editable en el repositorio y esquema estandarizado de Google Sheets. |

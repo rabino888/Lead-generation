@@ -3,6 +3,11 @@
 B2B **lead intelligence pipeline** for operators: turn a client brief into
 contactable decision-maker lists, with clear cost tracking per list.
 
+**Save time & money per lead with any LLM.** Step order lives in code
+(`seed_scrape → enrich → score → dedupe → export`). The model only fills JSON
+for the current step. A hard tool-call cap kills the session before a local or
+cloud model can loop and burn credits.
+
 **What it does:** curated company seeds → deterministic ICP match → Apollo email +
 LinkedIn reveal → website/LinkedIn enrichment → keyword scoring → Sheets/CSV delivery.
 
@@ -49,17 +54,52 @@ Open **http://127.0.0.1:8765/dashboard**.
 
 ## Quick start
 
+Save time & money per lead with any LLM. Offline demo first — no API keys.
+
 ### 1. Install
 
-```powershell
+```bash
 python -m venv .venv
-.venv\Scripts\Activate.ps1
+# Windows: .venv\Scripts\Activate.ps1
+source .venv/bin/activate
 pip install -r requirements.txt
 pip install -r requirements-dev.txt
-copy .env.example .env   # fill API keys — never commit .env
+cp .env.example .env   # fill keys only when you leave demo mode
 ```
 
-### 2. Create a campaign (portal)
+### 2. Run the harness (minutes)
+
+```bash
+python scripts/run_harness.py --demo
+```
+
+That walks `seed_scrape → enrich → score → dedupe → export` on fictional
+companies, writes `summary.json`, and never asks the model what to do next.
+
+Pick a provider when you want the LLM to fill step JSON:
+
+```bash
+# Cloud
+LLM_PROVIDER=openai    # also: anthropic, xai, gemini
+# Local OpenAI-compatible
+LLM_PROVIDER=ollama    # also: vllm, lmstudio
+
+python scripts/run_harness.py --demo --provider openai --use-llm --max-tool-calls 20
+```
+
+Missing credentials fail immediately with the env var to set. They do not retry
+in a loop.
+
+### 3. Dashboard
+
+```bash
+python scripts/serve_cost_dashboard.py --rebuild
+```
+
+Open **http://127.0.0.1:8765/dashboard**. The harness panel sets provider, max
+tool calls, optional spend cap, and shows live step, calls used, and stop reason.
+
+### 4. Create a campaign (portal)
 
 1. Open `/builder?new=1` (or **Build new campaign** on the ledger).
 2. Choose **existing or new client**.
@@ -72,7 +112,7 @@ copy .env.example .env   # fill API keys — never commit .env
 
 Gold shape: `automata_us_rnd` ICP under `data/clients/automata/`.
 
-### 3. Run the deterministic funnel
+### 5. Run the deterministic funnel
 
 ```powershell
 python scripts/run_seed_source.py --campaign {campaign_id}
@@ -114,13 +154,13 @@ python scripts/serve_cost_dashboard.py
 **Generated lists** on the ledger only show campaigns that have been executed
 (stage CSVs and/or cost data). New ICPs appear under the client’s **Existing ICPs**.
 
-### 4. Tests
+### 6. Tests
 
 ```powershell
 python -m pytest tests/ -q
 ```
 
-### 5. Main API (optional)
+### 7. Main API (optional)
 
 ```powershell
 uvicorn main:app --reload
@@ -148,7 +188,7 @@ for seeding (far more expensive than enrichment).
 | Apollo | People search, email reveal, org enrich |
 | Firecrawl / Apify | Website crawl (Apify default) |
 | Apify | LinkedIn company / person / posts |
-| Gemini / OpenAI | Website LLM analysis only (`WEBSITE_PROVIDERS`) |
+| Any LLM (`LLM_PROVIDER`) | OpenAI, Claude, Grok, Gemini, or local Ollama/vLLM/LM Studio. Website stage still defaults to Gemini Flash → OpenAI mini when `LLM_PROVIDER` is unset |
 | Google service account | Sheets + contact dedup tabs |
 
 ## Project layout
@@ -156,10 +196,11 @@ for seeding (far more expensive than enrichment).
 ```
 agent/
   dashboard/        # Ledger + builder UI (FastAPI routes + static)
-  integrations/     # Apollo, Firecrawl, Apify, LLM, Sheets
+  harness/          # Deterministic steps, schemas, tool-call cap
+  integrations/     # Apollo, Firecrawl, Apify, LLM adapter, Sheets
   stages/           # Pipeline stages
   utils/            # ICP rules, client_store, cost dashboard, scoring
-scripts/            # Stage CLIs, serve/build dashboard, migrate_client_layout
+scripts/            # Stage CLIs, run_harness.py, serve/build dashboard
 examples/           # Published campaign template + cost schema samples
 data/               # Local only (gitignored) — clients / ICPs / campaigns
 tests/

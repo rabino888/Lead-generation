@@ -52,9 +52,37 @@ _BLOCKED_JOBS_ACTORS = frozenset(
 )
 
 
+class _GuardedActor:
+    """Count every Apify actor.call against the harness cap."""
+
+    def __init__(self, actor, actor_id: str):
+        self._actor = actor
+        self._actor_id = actor_id
+
+    def call(self, *args, **kwargs):
+        from agent.harness.guard import record_external_call
+
+        record_external_call("apify", estimated_usd=0.05, detail=self._actor_id)
+        return self._actor.call(*args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._actor, name)
+
+
+class _GuardedApifyClient:
+    def __init__(self, client):
+        self._client = client
+
+    def actor(self, actor_id: str):
+        return _GuardedActor(self._client.actor(actor_id), actor_id)
+
+    def __getattr__(self, name):
+        return getattr(self._client, name)
+
+
 def _get_client():
     from apify_client import ApifyClient
-    return ApifyClient(os.environ["APIFY_TOKEN"])
+    return _GuardedApifyClient(ApifyClient(os.environ["APIFY_TOKEN"]))
 
 
 def _actor_dataset_items(client, run) -> list[dict]:

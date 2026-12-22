@@ -121,6 +121,19 @@ def call_llm(
     Pass ``providers`` to restrict the chain (e.g. WEBSITE_PROVIDERS skips Claude).
     Returns parsed JSON if expect_json=True, else raw string.
     """
+    from agent.harness.guard import record_external_call
+
+    # A pinned LLM_PROVIDER uses the thin adapter and fails fast — no silent chain.
+    pinned = (os.environ.get("LLM_PROVIDER") or "").strip()
+    if pinned:
+        from agent.integrations.llm_adapter import get_adapter, parse_json_payload
+
+        adapter = get_adapter(pinned)
+        result = adapter.complete(prompt, system=system, max_tokens=max_tokens)
+        if expect_json:
+            return parse_json_payload(result)
+        return result
+
     chain = list(providers) if providers is not None else list(DEFAULT_PROVIDERS)
     if chain == list(WEBSITE_PROVIDERS):
         _ensure_models_logged()
@@ -133,6 +146,7 @@ def call_llm(
         if not _has_key(name):
             continue
         try:
+            record_external_call("llm", estimated_usd=0.003, detail=name)
             result = fn(prompt, system, max_tokens)
             if expect_json:
                 return _parse_json(result)

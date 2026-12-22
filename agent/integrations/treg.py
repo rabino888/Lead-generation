@@ -131,6 +131,9 @@ def call_catalog(
     Call ``/call/{endpoint_id}``. Returns (parsed JSON body, usd_charged).
     Raises httpx.HTTPStatusError on non-2xx after treg saw the request.
     """
+    from agent.harness.guard import record_external_call
+
+    record_external_call("treg", estimated_usd=0.005, detail=endpoint_id)
     path = f"{_base_url()}/call/{endpoint_id}"
     q = {k: v for k, v in (query or {}).items() if v is not None and v != ""}
     if q and method.upper() == "GET":

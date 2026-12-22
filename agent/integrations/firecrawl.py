@@ -125,6 +125,9 @@ def crawl_website(url: str, max_pages: int = 8) -> Optional[str]:
 
 def _firecrawl_crawl_website(url: str, max_pages: int = 8) -> Optional[str]:
     """Targeted Firecrawl crawl via includePaths."""
+    from agent.harness.guard import record_external_call
+
+    record_external_call("firecrawl", estimated_usd=0.01 * max(1, max_pages), detail="crawl")
     global _pages_crawled
 
     effective_max = max(1, max_pages)
@@ -200,6 +203,9 @@ def scrape_page(url: str) -> Optional[str]:
 
 def _firecrawl_scrape_page(url: str) -> Optional[str]:
     """Scrape a single URL via Firecrawl."""
+    from agent.harness.guard import record_external_call
+
+    record_external_call("firecrawl", estimated_usd=0.01, detail="scrape")
     global _pages_crawled
 
     try:
@@ -367,6 +373,9 @@ def map_website_urls(url: str, limit: int = 100) -> list[str]:
 
 
 def _firecrawl_map_urls(url: str, limit: int = 100) -> list[str]:
+    from agent.harness.guard import record_external_call
+
+    record_external_call("firecrawl", estimated_usd=0.01, detail="map")
     links: list[str] = []
     if not url:
         return links

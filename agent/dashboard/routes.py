@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 
 from agent.dashboard.static_mount import STATIC_DIR
@@ -214,3 +214,115 @@ async def dashboard_rebuild(_: None = Depends(_check_admin)):
         log.exception("Dashboard rebuild failed")
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     return {"ok": True, **result}
+
+
+class HarnessRunBody:
+    """Parsed in the route so dashboard tests do not need a Pydantic import dance."""
+
+
+@router.get("/api/harness")
+async def dashboard_harness_defaults(_: None = Depends(_check_dashboard_access)):
+    from agent.harness.guard import default_max_schema_repairs, default_max_spend_usd, default_max_tool_calls
+    from agent.harness.status import latest_status
+    from agent.harness.steps import HARNESS_STEPS
+    from agent.integrations.llm_adapter import SUPPORTED_PROVIDERS
+
+    return {
+        "steps": list(HARNESS_STEPS),
+        "providers": [p for p in SUPPORTED_PROVIDERS if p != "mock"],
+        "max_tool_calls": default_max_tool_calls(),
+        "max_spend_usd": default_max_spend_usd(),
+        "max_schema_repairs": default_max_schema_repairs(),
+        "latest": latest_status(),
+    }
+
+
+@router.get("/api/harness/status")
+async def dashboard_harness_status(
+    run_id: Optional[str] = Query(None),
+    _: None = Depends(_check_dashboard_access),
+):
+    from agent.harness.status import get_status, latest_status
+
+    payload = get_status(run_id) if run_id else latest_status()
+    if payload is None:
+        return {"status": "idle", "stop_reason": None, "calls_used": 0}
+    return payload
+
+
+@router.post("/api/harness/run")
+async def dashboard_harness_run(
+    request: Request,
+    _: None = Depends(_check_dashboard_access),
+):
+    import threading
+
+    from agent.harness.orchestrator import run_harness
+    from agent.integrations.llm_adapter import LLMConfigError
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Expected JSON object")
+
+    mode = (body.get("mode") or "demo").strip() or "demo"
+    campaign_id = (body.get("campaign_id") or "").strip() or None
+    provider = (body.get("provider") or "").strip() or None
+    use_llm = bool(body.get("use_llm"))
+    max_tool_calls = body.get("max_tool_calls")
+    max_spend_usd = body.get("max_spend_usd")
+    try:
+        max_tool_calls = int(max_tool_calls) if max_tool_calls not in (None, "") else None
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="max_tool_calls must be an integer") from exc
+    try:
+        max_spend_usd = float(max_spend_usd) if max_spend_usd not in (None, "") else None
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="max_spend_usd must be a number") from exc
+
+    if mode == "campaign" and not campaign_id:
+        raise HTTPException(status_code=422, detail="campaign_id is required for campaign mode")
+
+    from datetime import UTC, datetime
+    import uuid
+
+    from agent.harness.status import put_status
+
+    run_id = f"harness_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    put_status(
+        run_id,
+        {
+            "run_id": run_id,
+            "status": "running",
+            "current_step": None,
+            "calls_used": 0,
+            "max_tool_calls": max_tool_calls or 40,
+            "stop_reason": None,
+        },
+    )
+
+    def _go() -> None:
+        try:
+            run_harness(
+                mode="campaign" if mode == "campaign" else "demo",
+                campaign_id=campaign_id,
+                provider=provider or ("mock" if not use_llm else provider),
+                max_tool_calls=max_tool_calls,
+                max_spend_usd=max_spend_usd,
+                use_llm=use_llm,
+                run_id=run_id,
+            )
+        except LLMConfigError as exc:
+            put_status(
+                run_id,
+                {"status": "failed", "stop_reason": str(exc), "run_id": run_id},
+            )
+
+    thread = threading.Thread(target=_go, daemon=True)
+    thread.start()
+    from agent.harness.status import get_status
+
+    latest = get_status(run_id) or {"status": "running", "run_id": run_id}
+    return {"ok": True, "started": True, "run_id": run_id, "latest": latest}
