@@ -68,6 +68,7 @@
       </label>
       <div class="harness-actions">
         <button type="submit" class="btn primary" id="harness-run">Run harness</button>
+        <a class="btn disabled" id="harness-csv" href="#" aria-disabled="true" tabindex="-1">Download CSV</a>
       </div>
     </form>
     <dl class="harness-status" id="harness-status">
@@ -137,6 +138,15 @@
   const usd4 = (n) => '$' + (Number(n) || 0).toFixed(4);
   const int = (n) => (Number(n) || 0).toLocaleString('en-US');
   const pct = (a, b) => (b ? (a / b * 100).toFixed(0) + '%' : '--');
+
+  function dashboardSecretKey() {
+    return (new URLSearchParams(location.search).get('key') || '').trim();
+  }
+  function withDashboardAuth(url) {
+    const key = dashboardSecretKey();
+    if (!key) return url;
+    return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'key=' + encodeURIComponent(key);
+  }
 
   function el(tag, cls, text) {
     const node = document.createElement(tag);
@@ -954,7 +964,7 @@
     let csvHref = '/dashboard/api/campaigns/' + encodeURIComponent(campaignId) + '/leads.csv';
     if (opts.runId) csvHref += '?run_id=' + encodeURIComponent(opts.runId);
     const exportLink = el('a', null, opts.csvLabel || 'Export CSV');
-    exportLink.href = csvHref;
+    exportLink.href = withDashboardAuth(csvHref);
     actions.append(exportLink);
     if (opts.showFull !== false) {
       const full = el('a', null, opts.fullLabel || 'Full results');
@@ -2057,7 +2067,7 @@
       campaignId: campaignId,
       headerActions: [
         {
-          href: '/dashboard/api/campaigns/' + encodeURIComponent(campaignId) + '/leads.csv',
+          href: withDashboardAuth('/dashboard/api/campaigns/' + encodeURIComponent(campaignId) + '/leads.csv'),
           label: 'Export CSV',
           primary: true
         }
@@ -2250,6 +2260,28 @@
     navigate(parseHash(location.hash), true);
   });
 
+  function setHarnessCsvDownload(payload) {
+    const link = document.getElementById('harness-csv');
+    if (!link) return;
+    const runId = payload && payload.run_id;
+    const finished = payload && payload.status && payload.status !== 'running' && payload.status !== 'idle';
+    const ready = !!(finished && payload.csv_available && runId);
+    if (!ready) {
+      link.classList.add('disabled');
+      link.setAttribute('aria-disabled', 'true');
+      link.setAttribute('tabindex', '-1');
+      link.setAttribute('href', '#');
+      link.removeAttribute('download');
+      return;
+    }
+    const href = payload.csv_url || ('/dashboard/api/harness/' + encodeURIComponent(runId) + '/leads.csv');
+    link.href = withDashboardAuth(href);
+    link.setAttribute('download', runId + '_Leads.csv');
+    link.classList.remove('disabled');
+    link.removeAttribute('aria-disabled');
+    link.removeAttribute('tabindex');
+  }
+
   function renderHarnessStatus(payload) {
     if (!payload) return;
     const statusEl = document.getElementById('harness-status-value');
@@ -2260,11 +2292,12 @@
     if (stepEl) stepEl.textContent = payload.current_step || ((payload.completed_steps || []).slice(-1)[0]) || '—';
     if (callsEl) callsEl.textContent = String(payload.calls_used || 0) + ' / ' + String(payload.max_tool_calls || 40);
     if (stopEl) stopEl.textContent = payload.stop_reason || '—';
+    setHarnessCsvDownload(payload);
   }
 
   function pollHarness(runId) {
     const url = runId ? ('/dashboard/api/harness/status?run_id=' + encodeURIComponent(runId)) : '/dashboard/api/harness/status';
-    fetch(url).then((r) => r.json()).then((payload) => {
+    fetch(withDashboardAuth(url)).then((r) => r.json()).then((payload) => {
       renderHarnessStatus(payload);
       if (payload && payload.status === 'running') {
         setTimeout(function () { pollHarness(payload.run_id || runId); }, 700);
@@ -2274,17 +2307,18 @@
 
   const harnessForm = document.getElementById('harness-form');
   if (harnessForm) {
-    fetch('/dashboard/api/harness').then((r) => r.json()).then((cfg) => {
+    fetch(withDashboardAuth('/dashboard/api/harness')).then((r) => r.json()).then((cfg) => {
       if (cfg && cfg.max_tool_calls) {
         const calls = document.getElementById('harness-max-calls');
         if (calls && !calls.value) calls.value = cfg.max_tool_calls;
       }
-      if (cfg && cfg.latest && cfg.latest.status === 'running') renderHarnessStatus(cfg.latest);
+      if (cfg && cfg.latest) renderHarnessStatus(cfg.latest);
     }).catch(function () {});
     harnessForm.addEventListener('submit', async function (e) {
       e.preventDefault();
       const btn = document.getElementById('harness-run');
       if (btn) btn.disabled = true;
+      setHarnessCsvDownload({ status: 'running' });
       const spendRaw = (document.getElementById('harness-max-spend') || {}).value;
       const body = {
         mode: (document.getElementById('harness-mode') || {}).value || 'demo',
@@ -2295,7 +2329,7 @@
         use_llm: !!(document.getElementById('harness-use-llm') || {}).checked
       };
       try {
-        const res = await fetch('/dashboard/api/harness/run', {
+        const res = await fetch(withDashboardAuth('/dashboard/api/harness/run'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body)

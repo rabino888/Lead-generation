@@ -223,7 +223,7 @@ class HarnessRunBody:
 @router.get("/api/harness")
 async def dashboard_harness_defaults(_: None = Depends(_check_dashboard_access)):
     from agent.harness.guard import default_max_schema_repairs, default_max_spend_usd, default_max_tool_calls
-    from agent.harness.status import latest_status
+    from agent.harness.status import dashboard_status_payload, latest_status
     from agent.harness.steps import HARNESS_STEPS
     from agent.integrations.llm_adapter import SUPPORTED_PROVIDERS
 
@@ -233,7 +233,7 @@ async def dashboard_harness_defaults(_: None = Depends(_check_dashboard_access))
         "max_tool_calls": default_max_tool_calls(),
         "max_spend_usd": default_max_spend_usd(),
         "max_schema_repairs": default_max_schema_repairs(),
-        "latest": latest_status(),
+        "latest": dashboard_status_payload(latest_status()),
     }
 
 
@@ -242,12 +242,47 @@ async def dashboard_harness_status(
     run_id: Optional[str] = Query(None),
     _: None = Depends(_check_dashboard_access),
 ):
-    from agent.harness.status import get_status, latest_status
+    from agent.harness.status import (
+        dashboard_status_payload,
+        get_status,
+        is_safe_run_id,
+        latest_status,
+    )
 
+    if run_id and not is_safe_run_id(run_id):
+        raise HTTPException(status_code=400, detail="Invalid run_id")
     payload = get_status(run_id) if run_id else latest_status()
     if payload is None:
-        return {"status": "idle", "stop_reason": None, "calls_used": 0}
-    return payload
+        idle = {"status": "idle", "stop_reason": None, "calls_used": 0}
+        if run_id:
+            idle["run_id"] = run_id
+        return dashboard_status_payload(idle)
+    return dashboard_status_payload(payload)
+
+
+@router.get("/api/harness/{run_id}/leads.csv")
+async def dashboard_harness_leads_csv(
+    run_id: str,
+    tab: str = Query("Leads"),
+    _: None = Depends(_check_dashboard_access),
+):
+    from agent.harness.status import (
+        HarnessPathError,
+        download_filename,
+        resolve_harness_csv,
+    )
+
+    try:
+        path, canonical = resolve_harness_csv(run_id, tab)
+    except HarnessPathError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return FileResponse(
+        path,
+        media_type="text/csv; charset=utf-8",
+        filename=download_filename(run_id, canonical),
+    )
 
 
 @router.post("/api/harness/run")
@@ -288,7 +323,7 @@ async def dashboard_harness_run(
     from datetime import UTC, datetime
     import uuid
 
-    from agent.harness.status import put_status
+    from agent.harness.status import dashboard_status_payload, put_status
 
     run_id = f"harness_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
     put_status(
@@ -324,5 +359,7 @@ async def dashboard_harness_run(
     thread.start()
     from agent.harness.status import get_status
 
-    latest = get_status(run_id) or {"status": "running", "run_id": run_id}
+    latest = dashboard_status_payload(
+        get_status(run_id) or {"status": "running", "run_id": run_id}
+    )
     return {"ok": True, "started": True, "run_id": run_id, "latest": latest}
