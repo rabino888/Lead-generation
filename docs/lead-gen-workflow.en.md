@@ -2,7 +2,7 @@
 
 Español: [docs/lead-gen-workflow.md](lead-gen-workflow.md)
 
-Editable document for the lead-intelligence pipeline: how leads are found, enriched, and delivered, and how the result is presented so other agents always read it the same way.
+Editable document for the lead-intelligence pipeline: Stage 0 Client Data-Gathering / Intake first, then how leads are found, enriched, and delivered, and how the result is presented so other agents always read it the same way.
 
 The examples use generic archetypes (B2B / recruitment pipeline, listings on a real-estate portal, local businesses from Google Maps or the BORME, outreach campaigns tracked in a CRM). Campaign data lives in `data/` and is not versioned. This file does not include client names, sheet URLs, emails, phone numbers, or lead rows.
 
@@ -10,11 +10,13 @@ Each pull request that changes this document adds a row to the [Changelog](#chan
 
 ## 1. Overview and tool map
 
-Lead Gen turns a brief and an ICP into a list of contactable leads, with the cost of each list visible to the operator. The code is industry- and country-agnostic. Vertical, geography, and fit rules live in the campaign JSON files, not in code defaults.
+Lead Gen starts with **Stage 0: Client Data-Gathering / Intake**. That stage builds and reviews a client campaign pack. Only after the pack is complete and reviewed does the execution pipeline run: `seed_scrape → enrich → score → dedupe → export`. The cost of each list stays visible to the operator. The code is industry- and country-agnostic. Vertical, geography, and fit rules live in the campaign pack, not in code defaults.
+
+**Gate:** no sourcing, scraping, or enrichment runs until Stage 0 is complete and reviewed. The harness step names in `agent/harness/steps.py` stay `seed_scrape`, `enrich`, `score`, `dedupe`, and `export`. Those steps consume the Stage 0 pack; they do not replace it.
 
 ### Lead-magnet approach: cost per lead
 
-This free toolkit exists to **save money per lead**. A local or cloud AI, left on its own, falls into search loops, reruns queries, and burns API and enrichment credits with no visible cap. The harness in [section 2](#2-platform-agnostic-orchestration-harness) fixes the step order in code, limits the model to filling one JSON object per stage, and cuts the session when the maximum tool-call or cost limit is reached. The operator pays for a bounded list.
+This free toolkit exists to **save money per lead**. A local or cloud AI, left on its own, falls into search loops, reruns queries, and burns API and enrichment credits with no visible cap. Stage 0 stops that spend until the campaign pack is reviewed. The harness in [section 3](#3-platform-agnostic-orchestration-harness) then fixes the step order in code, limits the model to filling one JSON object per stage, and cuts the session when the maximum tool-call or cost limit is reached. The operator pays for a bounded list.
 
 There are two funnels in the same repository:
 
@@ -25,6 +27,7 @@ Operator surfaces:
 
 | Surface | What it does |
 |---|---|
+| Stage 0 campaign pack | Client Data-Gathering / Intake. Writes the reviewed pack under gitignored `data/clients/<client_slug>/` and a private Drive folder. Required before any seed, scrape, or enrich run. |
 | `GET /builder` | Creates client, ICP, and campaign. Turns enrichment modules on and estimates cost per lead. Saves `enrichment_plan.json`. |
 | `scripts/run_harness.py` | Runs the implemented harness: `seed_scrape → enrich → score → dedupe → export`, with provider, tool-call cap, and spend cap. `--demo` needs no API keys. |
 | `scripts/stage_*.py` and `scripts/run_deterministic_campaign.py` | Run the funnel by stage and leave an inspectable CSV at each step. |
@@ -52,11 +55,16 @@ examples/                       Sample schema for the cost dashboard
 tests/
 ```
 
-Campaign layout (local):
+Campaign layout (local, gitignored). Stage 0 writes the campaign pack here and keeps a private Drive copy. Nothing in this tree is committed:
 
 ```text
-data/clients/{client_id}/
-  icps/{icp_id}/icp.json
+data/clients/<client_slug>/
+  icp.md                       # Stage 0: human ICP
+  offer.md                     # Stage 0: core offer
+  proofs.md                    # Stage 0: verified proofs only
+  lead_magnets.md              # Stage 0: existing assets vs recommended angles
+  campaign_brief.md            # Stage 0: channels, sender, legal, CTA, DNC, QA
+  icps/{icp_id}/icp.json       # machine ICP consumed by the funnel
   campaigns/in_progress/{campaign_id}/
     campaign.json              # points to icp_id
     icp.json                   # copy of rules for the stage tools
@@ -72,6 +80,14 @@ data/clients/{client_id}/
 
 ```mermaid
 flowchart LR
+  subgraph stage0 [Stage 0 Client Data-Gathering]
+    pack["Reviewed campaign pack"]
+    localPack["data/clients/client_slug"]
+    drivePack["Private Drive copy"]
+    pack --> localPack
+    pack --> drivePack
+  end
+
   subgraph repo [Lead-generation]
     builder["Builder and dashboard"]
     stages["stage scripts"]
@@ -97,6 +113,7 @@ flowchart LR
     csvOut["Stage CSV and handoff JSON"]
   end
 
+  pack --> builder
   builder --> stages
   stages --> integrations
   sheetsIn --> stages
@@ -124,7 +141,89 @@ Actors that are no longer used: `harvestapi/linkedin-profile-scraper`, `automati
 
 Apollo `mixed_companies/search` is not registered as a seed source. Discovering companies through that API costs far more than enriching a seed that has already been chosen. Company seed sources are `csv_ingest`, `linkedin_companies`, `google_search`, and `google_maps` (`agent/utils/seed_sources.py`). `linkedin_jobs` stays off the default path.
 
-## 2. Platform-Agnostic Orchestration Harness
+## 2. Stage 0: Client Data-Gathering / Intake
+
+Stage 0 is the first stage of the Lead Gen pipeline. It runs **before** any sourcing, scraping, or enrichment. The output is a reviewed **client campaign pack**. The execution pipeline (`seed_scrape → enrich → score → dedupe → export`) consumes that pack. It does not invent the client's ICP, offer, proofs, or outreach constraints.
+
+**Gate:** no sourcing, scraping, or enrichment runs until Stage 0 (Client Data-Gathering / Campaign Pack) is complete and reviewed.
+
+Artifacts are stored locally in gitignored `data/clients/<client_slug>/` and in a private Drive folder. They are never committed to git. This public repository documents the checklist only. Examples use generic vertical archetypes (B2B services, recruitment, local trades, portal listings). Do not paste client names, sheet or doc URLs, emails, phones, secrets, or lead rows here.
+
+```mermaid
+flowchart TD
+  stage0["Stage 0: Client Data-Gathering / Campaign Pack"]
+  review["Operator review: pack complete"]
+  pipeline["Execution pipeline: seed_scrape → enrich → score → dedupe → export"]
+  blocked["Stop: sourcing, scraping, and enrichment stay off"]
+
+  stage0 --> review
+  review -->|complete and reviewed| pipeline
+  review -->|incomplete| blocked
+```
+
+### Client Intake Checklist
+
+Every artifact below is pulled or built from the client before any seed source runs. Missing items keep the gate closed.
+
+#### 1. ICP (`icp.md` + `icp.json`)
+
+- Target verticals and industries, plus excluded industries.
+- Geographies: countries, regions, and decision-maker locations when the campaign is geo-bound.
+- Company size and revenue range.
+- Primary and secondary buyer personas and titles.
+- Negative and exclusion criteria: domains, name patterns, recruiters, mega-companies, off-ICP keywords.
+- Buying triggers and hiring signals the later score and website stages can look for.
+
+`icp.md` is the operator-readable brief. `icp.json` is the machine copy the funnel reads. The two files must agree.
+
+#### 2. Core Offer (`offer.md`)
+
+- Value proposition in one short paragraph.
+- Service or product pillars.
+- Key differentiators versus generic alternatives in that vertical.
+- Pricing and terms constraints the outreach must not contradict.
+- Persona-specific outbound offer angles for the primary and secondary buyers.
+
+#### 3. Proofs (`proofs.md`)
+
+- Verified case studies with exact metrics.
+- Named customer testimonials the client has approved for reuse.
+- Certifications and compliance badges.
+- Partner and capacity stats.
+- Public review ratings, with the source named.
+
+Zero fabricated claims. If a metric, quote, or badge cannot be verified, it stays out of the pack.
+
+#### 4. Lead Magnets and Conversion Assets (`lead_magnets.md`)
+
+Keep two lists separate:
+
+- **Verified existing free assets:** calculators, instant quote tools, courses, guides, audits, sample kits, and any other asset the client already publishes.
+- **Recommended low-friction outbound lead-magnet angles:** ideas for a later campaign. These are proposals, not live assets, until the client confirms they exist or will be delivered.
+
+#### 5. Other Campaign Inputs (`campaign_brief.md`)
+
+- Outreach channels.
+- Language and tone.
+- Sender identity and legal or compliance details, including legal name, tax ID or CIF where required, and opt-out wording.
+- CTA and calendar booking link.
+- Suppression and DNC lists.
+- Smoke-test and QA approval criteria the operator will use before a paid run.
+
+### What "complete and reviewed" means
+
+- All five artifacts exist in `data/clients/<client_slug>/` and have a private Drive copy.
+- `icp.md` and `icp.json` agree on verticals, geo, size, personas, exclusions, and triggers.
+- Proofs contain only verified claims.
+- Lead magnets separate existing assets from recommended outbound angles.
+- The campaign brief covers channel, language, sender and legal details, CTA, suppression, and QA criteria.
+- The operator signs off. Only then may `seed_scrape`, a seed-source CLI, or any enrich stage run.
+
+### How Stage 0 feeds the execution pipeline
+
+The campaign pack becomes the machine files the funnel already reads: `icp.json`, `campaign.json`, `seed_sources.json`, `enrichment_plan.json`, and `run_payload.json`. Harness step names stay `seed_scrape`, `enrich`, `score`, `dedupe`, and `export`. Stage 0 is the intake gate in front of that sequence.
+
+## 3. Platform-Agnostic Orchestration Harness
 
 The harness is implemented in `agent/harness/` and is the layer that runs the funnel. Step order, transitions, and session cutoff live in code. The LLM does not drive the pipeline: at each stage it receives bounded context and returns JSON that the harness validates against a strict schema. If the JSON does not fit, the step fails or retries within the cap; the model does not choose the next action or launch searches on its own.
 
@@ -132,9 +231,12 @@ CLI: `python scripts/run_harness.py --demo`. Dashboard: `/dashboard` harness pan
 
 ```mermaid
 flowchart TD
+  stage0["Stage 0: Client Data-Gathering / Campaign Pack"]
+  review["Reviewed campaign pack"]
   subgraph code [Deterministic steps defined in code]
     seed["seed scrape"] --> enrich["enrich"] --> score["score"] --> dedupe["dedupe"] --> export["export"]
   end
+  stage0 --> review --> seed
 
   subgraph stage [At each stage the LLM only fills a schema]
     ctx["Bounded stage context"]
@@ -179,20 +281,22 @@ flowchart TD
 
 | Piece | What it does | Limit |
 |---|---|---|
-| Deterministic steps | `seed scrape` → `enrich` → `score` → `dedupe` → `export`. Order and transitions live in `agent/harness/steps.py` (`HARNESS_STEPS`). `scripts/run_harness.py` walks that table. The company funnel in section 3 instantiates those stages with extra gates (ICP match, Apollo, QA, segments); those gates also live in code. | The prompt no longer decides the next step. |
+| Deterministic steps | `seed scrape` → `enrich` → `score` → `dedupe` → `export`. Order and transitions live in `agent/harness/steps.py` (`HARNESS_STEPS`). `scripts/run_harness.py` walks that table. The company funnel in section 4 instantiates those stages with extra gates (ICP match, Apollo, QA, segments); those gates also live in code. Stage 0 sits in front of this sequence and is not a harness step. | The prompt no longer decides the next step. |
 | Strict schemas per step | Each step has a Pydantic v2 model in `agent/harness/schemas.py` (`extra=forbid`). Control keys such as `next_step` or `tool_calls` are rejected. Invalid JSON gets at most 1–2 repair attempts, counted against the run cap. | The LLM is limited to filling the schema: it does not decide the next action or launch searches on its own. |
 | Hard limit and session cutoff | `agent/harness/guard.py` counts every LLM, Apollo, Apify, Firecrawl, and Treg call. When `HARNESS_MAX_TOOL_CALLS` or `HARNESS_MAX_SPEND_USD` is reached, the session is killed, partial step JSON is kept, and `summary.json` records calls used vs cap, stop reason, and estimated cost/savings. | When the cap is reached, the session closes. |
 | Thin adapter layer | `agent/integrations/llm_adapter.py` is one `complete()` contract for ChatGPT/OpenAI, Claude/Anthropic, Grok, Gemini, or a local model via Ollama/vLLM/LM Studio. Missing credentials fail fast. If `LLM_PROVIDER` is unset, the website stage still uses `WEBSITE_PROVIDERS` (Gemini Flash and, if that fails, OpenAI mini). | The pipeline talks to the adapter, and the adapter talks to the chosen provider. |
 
 The per-lead savings come from those four pieces together: fewer calls, no improvised searches, and an automatic cutoff when the run budget is exhausted.
 
-## 3. Step-by-step flow
+## 4. Step-by-step flow
 
-From seed to delivery, the company funnel writes one CSV per stage. Each rejection stays in its own file so it can be audited.
+Stage 0 writes and reviews the campaign pack. After that gate, the company funnel writes one CSV per stage from seed to delivery. Each rejection stays in its own file so it can be audited.
 
 ```mermaid
 flowchart TD
-  intake["Brief, icp.json, seed_sources.json, enrichment_plan.json"]
+  stage0["Stage 0: Client Data-Gathering / Campaign Pack"]
+  review["Reviewed: icp.md, icp.json, offer.md, proofs.md, lead_magnets.md, campaign_brief.md"]
+  intake["Machine pack: icp.json, seed_sources.json, enrichment_plan.json"]
   seed["Seed: CSV, SERP, Maps, or LinkedIn companies"]
   s1["01_raw_seeds.csv"]
   match["match_campaign_icp.py"]
@@ -214,7 +318,7 @@ flowchart TD
   s8["08_outreach_segments.csv"]
   out["Run CSV, sheet, and handoff JSON"]
 
-  intake --> seed --> s1 --> match
+  stage0 --> review --> intake --> seed --> s1 --> match
   match --> s2
   match --> r2
   s2 --> dedupe
@@ -230,6 +334,7 @@ flowchart TD
 
 | Step | Script | Artifact | What it decides |
 |---|---|---|---|
+| 0. Client Data-Gathering / Intake | Operator review of the campaign pack | `icp.md`, `icp.json`, `offer.md`, `proofs.md`, `lead_magnets.md`, `campaign_brief.md` | Gate: no sourcing, scraping, or enrichment until the pack is complete and reviewed. Files stay in gitignored `data/clients/<client_slug>/` and private Drive. |
 | 1. Seed | `scripts/run_seed_source.py` | `01_raw_seeds.csv` | One row per company: name, website, location, industry, source URL. SERP: one registrable domain; directories, social networks, job boards, and government or education TLDs drop out through the built-in exclusions. Remaining exclusions go in that campaign's `config.exclude_domains`. Maps requires a website. |
 | 2. ICP match | `scripts/match_campaign_icp.py` | `02_icp_matched.csv`, `02_icp_rejected.csv` | Deterministic rules from `icp.json`: industry, size, geo, titles, keywords. No LLM. |
 | 3. Dedupe and gate | `scripts/stage_dedupe.py` | `03_deduped.csv`, `03_pre_apollo_rejected.csv` | Batch dedupe. Then the pre-Apollo gate: size, mega-company, recruiter, and domains already attempted. Also the seed-website check. |
@@ -250,7 +355,8 @@ Campaigns with `campaign_type: talent_search` use `scripts/run_talent_campaign.p
 
 ```mermaid
 flowchart LR
-  t1["T01_raw_people.csv"] --> t2["T02_deduped.csv"]
+  stage0["Stage 0: reviewed campaign pack"] --> t1["T01_raw_people.csv"]
+  t1 --> t2["T02_deduped.csv"]
   t2 --> t3["T03_icp_matched.csv"]
   t3 --> t4["T04_profiles.csv"]
   t4 --> t5["T05_apollo_contactable.csv"]
@@ -263,7 +369,7 @@ Seed sources: `people_csv_ingest` and `linkedin_people`.
 
 A company lead is considered deliverable when Apollo has revealed the personal email and returned the decision-maker's LinkedIn. Company discovery happens earlier, with web or CSV seeds. Phone is a separate asynchronous module: `scripts/request_apollo_phone_reveals.py` and `scripts/import_apollo_phone_webhooks.py`.
 
-## 4. Data transformation and delivery to other agents
+## 5. Data transformation and delivery to other agents
 
 Each stage flattens the record a little further. The row that goes out to other agents is no longer a seed: it is a lead with company, person, source evidence, and public signals.
 
@@ -280,11 +386,13 @@ Each stage flattens the record a little further. The row that goes out to other 
 ```mermaid
 flowchart LR
   subgraph leadgen [Lead Gen]
+    stage0["Stage 0 campaign pack"]
     stages["stages 04 to 08"]
     camp["campaign.json, icp.json, enrichment_plan.json, run_payload.json"]
     handoff["run_id_handoff.json"]
     sheet["Google Sheets workbook"]
   end
+  stage0 --> camp
 
   subgraph consumers [Agents that read the delivery]
     email["TBO Email agent"]
@@ -356,7 +464,7 @@ Lead Gen does not call the bot. It leaves the artifacts. The bot should not laun
 
 On publish, the flat values are copied onto the contract paths. Emails or phones are not invented to fill an empty path.
 
-## 5. Standardized Google Sheets presentation schema
+## 6. Standardized Google Sheets presentation schema
 
 ### Why one common shape, with room for each vertical
 
@@ -484,6 +592,7 @@ Each pull request that edits this file adds a row at the top, with the date and 
 
 | Date | Change |
 |---|---|
+| 23 Dec 2026 | Stage 0 Client Data-Gathering / Intake formalized as the reviewed campaign-pack gate before `seed_scrape → enrich → score → dedupe → export`. |
 | 22 Dec 2026 | Canonical `lead_record.schema.json` export and standardized 5-tab Google Sheet exporter implemented. |
 | 22 Dec 2026 | Harness implemented: code-defined steps, provider adapter, strict schemas, tool-call cap, dashboard controls. |
 | 22 Dec 2026 | English companion of the workflow document, with cross-links to the Spanish file. |
