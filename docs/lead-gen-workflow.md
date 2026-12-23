@@ -2,7 +2,7 @@
 
 English: [docs/lead-gen-workflow.en.md](lead-gen-workflow.en.md)
 
-Documento editable del pipeline de inteligencia de leads: cómo se busca, se enriquece y se entrega, y cómo se presenta el resultado para que otros agentes lo lean siempre igual.
+Documento editable del pipeline de inteligencia de leads: primero la Etapa 0 de recogida de datos del cliente / intake, después cómo se busca, se enriquece y se entrega, y cómo se presenta el resultado para que otros agentes lo lean siempre igual.
 
 Los ejemplos usan arquetipos genéricos (pipeline B2B / recruitment, anuncios de un portal inmobiliario, negocios locales de Google Maps o del BORME, campañas de outreach seguidas en un CRM). Los datos de campaña viven en `data/` y no se versionan. Este archivo no incluye nombres de cliente, URLs de hojas, correos, teléfonos ni filas de leads.
 
@@ -10,11 +10,13 @@ Cada pull request que cambie este documento añade una fila a la tabla [Cambios]
 
 ## 1. Visión general y mapa de herramientas
 
-Lead Gen convierte un brief y un ICP en una lista de leads contactables, con el coste de cada lista visible para el operador. El código es agnóstico de sector y de país. El vertical, la geografía y las reglas de encaje viven en los JSON de la campaña, no en valores por defecto del código.
+Lead Gen empieza por la **Etapa 0: recogida de datos del cliente / intake**. Esa etapa construye y revisa el paquete de campaña del cliente. Solo cuando el paquete está completo y revisado corre el pipeline de ejecución: `seed_scrape → enrich → score → dedupe → export`. El coste de cada lista sigue visible para el operador. El código es agnóstico de sector y de país. El vertical, la geografía y las reglas de encaje viven en el paquete de campaña, no en valores por defecto del código.
+
+**Puerta:** no corre ninguna búsqueda de semillas, scraping ni enriquecimiento hasta que la Etapa 0 (recogida de datos del cliente / paquete de campaña) esté completa y revisada. Los nombres de paso del arnés en `agent/harness/steps.py` siguen siendo `seed_scrape`, `enrich`, `score`, `dedupe` y `export`. Esos pasos consumen el paquete de la Etapa 0; no lo sustituyen.
 
 ### Enfoque de lead magnet: ahorro por lead
 
-Este toolkit gratuito existe para **ahorrar dinero por lead**. Una IA local o en la nube, dejada a su aire, entra en bucles de búsqueda, relanza consultas y quema créditos de API y de enriquecimiento sin un tope visible. El arnés de la [sección 2](#2-arnés-de-orquestación-agnóstico-de-plataforma-platform-agnostic-orchestration-harness) fija el orden de los pasos en código, limita al modelo a rellenar un JSON por etapa y corta la sesión cuando se alcanza el máximo de llamadas a herramientas o de coste. El operador paga por una lista acotada.
+Este toolkit gratuito existe para **ahorrar dinero por lead**. Una IA local o en la nube, dejada a su aire, entra en bucles de búsqueda, relanza consultas y quema créditos de API y de enriquecimiento sin un tope visible. La Etapa 0 corta ese gasto hasta que el paquete de campaña está revisado. El arnés de la [sección 3](#3-arnés-de-orquestación-agnóstico-de-plataforma-platform-agnostic-orchestration-harness) fija después el orden de los pasos en código, limita al modelo a rellenar un JSON por etapa y corta la sesión cuando se alcanza el máximo de llamadas a herramientas o de coste. El operador paga por una lista acotada.
 
 Hay dos embudos en el mismo repositorio:
 
@@ -25,6 +27,7 @@ Superficies de operador:
 
 | Superficie | Qué hace |
 |---|---|
+| Paquete de campaña de la Etapa 0 | Recogida de datos del cliente / intake. Escribe el paquete revisado en `data/clients/<client_slug>/` (gitignored) y en una carpeta privada de Drive. Obligatorio antes de cualquier semilla, scrape o enriquecimiento. |
 | `GET /builder` | Crea cliente, ICP y campaña. Activa módulos de enriquecimiento y estima el coste por lead. Guarda `enrichment_plan.json`. |
 | `scripts/run_harness.py` | Ejecuta el arnés ya implementado: `seed_scrape → enrich → score → dedupe → export`, con proveedor, tope de tool calls y tope de coste. `--demo` no pide claves. |
 | `scripts/stage_*.py` y `scripts/run_deterministic_campaign.py` | Ejecutan el embudo por etapas y dejan un CSV inspeccionable en cada paso. |
@@ -52,11 +55,16 @@ examples/                       Esquema de ejemplo del dashboard de costes
 tests/
 ```
 
-Layout de una campaña (local):
+Layout de una campaña (local, gitignored). La Etapa 0 escribe aquí el paquete de campaña y guarda una copia en Drive privado. Nada de este árbol se versiona:
 
 ```text
-data/clients/{client_id}/
-  icps/{icp_id}/icp.json
+data/clients/<client_slug>/
+  icp.md                       # Etapa 0: ICP legible
+  offer.md                     # Etapa 0: oferta principal
+  proofs.md                    # Etapa 0: solo pruebas verificadas
+  lead_magnets.md              # Etapa 0: activos existentes frente a ángulos recomendados
+  campaign_brief.md            # Etapa 0: canales, remitente, legal, CTA, DNC, QA
+  icps/{icp_id}/icp.json       # ICP máquina que consume el embudo
   campaigns/in_progress/{campaign_id}/
     campaign.json              # apunta a icp_id
     icp.json                   # copia de reglas para las herramientas de etapa
@@ -72,6 +80,14 @@ data/clients/{client_id}/
 
 ```mermaid
 flowchart LR
+  subgraph stage0 [Etapa 0 recogida de datos del cliente]
+    pack["Paquete de campaña revisado"]
+    localPack["data/clients/client_slug"]
+    drivePack["Copia en Drive privado"]
+    pack --> localPack
+    pack --> drivePack
+  end
+
   subgraph repo [Lead-generation]
     builder["Builder y dashboard"]
     stages["scripts de etapa"]
@@ -97,6 +113,7 @@ flowchart LR
     csvOut["CSV de etapa y handoff JSON"]
   end
 
+  pack --> builder
   builder --> stages
   stages --> integrations
   sheetsIn --> stages
@@ -124,7 +141,89 @@ Actores que no se vuelven a usar: `harvestapi/linkedin-profile-scraper`, `automa
 
 Apollo `mixed_companies/search` no está registrado como fuente de semillas. Descubrir empresas por esa API cuesta mucho más que enriquecer una semilla ya elegida. Las fuentes de semilla de empresa son `csv_ingest`, `linkedin_companies`, `google_search` y `google_maps` (`agent/utils/seed_sources.py`). `linkedin_jobs` queda fuera del camino por defecto.
 
-## 2. Arnés de orquestación agnóstico de plataforma (Platform-Agnostic Orchestration Harness)
+## 2. Etapa 0: recogida de datos del cliente / intake
+
+La Etapa 0 es la primera etapa del pipeline de Lead Gen. Corre **antes** de cualquier búsqueda de semillas, scraping o enriquecimiento. El resultado es un **paquete de campaña del cliente** revisado. El pipeline de ejecución (`seed_scrape → enrich → score → dedupe → export`) consume ese paquete. No inventa el ICP, la oferta, las pruebas ni las restricciones de outreach del cliente.
+
+**Puerta:** no corre ninguna búsqueda de semillas, scraping ni enriquecimiento hasta que la Etapa 0 (recogida de datos del cliente / paquete de campaña) esté completa y revisada.
+
+Los artefactos se guardan en local, en `data/clients/<client_slug>/` (gitignored), y en una carpeta privada de Drive. Nunca se versionan en git. Este repositorio público documenta solo la lista de comprobación. Los ejemplos usan arquetipos genéricos de vertical (servicios B2B, recruitment, oficios locales, anuncios de portal). No pegues aquí nombres de cliente, URLs de hojas o documentos, correos, teléfonos, secretos ni filas de leads.
+
+```mermaid
+flowchart TD
+  stage0["Etapa 0: recogida de datos del cliente / paquete de campaña"]
+  review["Revision del operador: paquete completo"]
+  pipeline["Pipeline de ejecucion: seed_scrape → enrich → score → dedupe → export"]
+  blocked["Parada: semillas, scraping y enriquecimiento siguen apagados"]
+
+  stage0 --> review
+  review -->|completo y revisado| pipeline
+  review -->|incompleto| blocked
+```
+
+### Lista de intake del cliente
+
+Cada artefacto de abajo se obtiene o se construye a partir del cliente antes de que corra cualquier fuente de semillas. Si falta uno, la puerta sigue cerrada.
+
+#### 1. ICP (`icp.md` + `icp.json`)
+
+- Verticales e industrias objetivo, más las industrias excluidas.
+- Geografías: países, regiones y, cuando la campaña está acotada, la ubicación del decisor.
+- Tamaño de empresa y rango de facturación.
+- Personas y cargos compradores primarios y secundarios.
+- Criterios negativos y de exclusión: dominios, patrones de nombre, reclutadores, megaempresas, keywords fuera de ICP.
+- Disparadores de compra y señales de contratación que las etapas posteriores de score y web puedan buscar.
+
+`icp.md` es el brief legible para el operador. `icp.json` es la copia máquina que lee el embudo. Los dos archivos deben coincidir.
+
+#### 2. Oferta principal (`offer.md`)
+
+- Propuesta de valor en un párrafo corto.
+- Pilares de servicio o de producto.
+- Diferenciadores clave frente a alternativas genéricas de ese vertical.
+- Restricciones de precio y de condiciones que el outreach no debe contradecir.
+- Ángulos de oferta outbound por persona, para el comprador primario y el secundario.
+
+#### 3. Pruebas (`proofs.md`)
+
+- Casos de éxito verificados, con métricas exactas.
+- Testimonios nominativos de clientes que el cliente ha aprobado para reutilizar.
+- Certificaciones e insignias de cumplimiento.
+- Estadísticas de partners y de capacidad.
+- Valoraciones públicas, con la fuente nombrada.
+
+Cero afirmaciones inventadas. Si una métrica, una cita o una insignia no se puede verificar, queda fuera del paquete.
+
+#### 4. Lead magnets y activos de conversión (`lead_magnets.md`)
+
+Mantén dos listas separadas:
+
+- **Activos gratuitos existentes y verificados:** calculadoras, herramientas de presupuesto instantáneo, cursos, guías, auditorías, kits de muestra y cualquier otro activo que el cliente ya publique.
+- **Ángulos recomendados de lead magnet outbound de baja fricción:** ideas para una campaña posterior. Son propuestas, no activos en vivo, hasta que el cliente confirme que existen o que se van a entregar.
+
+#### 5. Otros inputs de campaña (`campaign_brief.md`)
+
+- Canales de outreach.
+- Idioma y tono.
+- Identidad del remitente y datos legales o de cumplimiento, incluido el nombre legal, el NIF o CIF cuando haga falta, y el texto de baja.
+- CTA y enlace de reserva de calendario.
+- Listas de supresión y DNC.
+- Criterios de smoke test y de aprobación de QA que el operador usará antes de una ejecución de pago.
+
+### Qué significa "completo y revisado"
+
+- Los cinco artefactos existen en `data/clients/<client_slug>/` y tienen copia en Drive privado.
+- `icp.md` e `icp.json` coinciden en verticales, geo, tamaño, personas, exclusiones y disparadores.
+- Las pruebas contienen solo afirmaciones verificadas.
+- Los lead magnets separan los activos existentes de los ángulos outbound recomendados.
+- El brief de campaña cubre canal, idioma, remitente y datos legales, CTA, supresión y criterios de QA.
+- El operador da el visto bueno. Solo entonces pueden correr `seed_scrape`, un CLI de fuente de semillas o cualquier etapa de enriquecimiento.
+
+### Cómo la Etapa 0 alimenta el pipeline de ejecución
+
+El paquete de campaña se convierte en los archivos máquina que el embudo ya lee: `icp.json`, `campaign.json`, `seed_sources.json`, `enrichment_plan.json` y `run_payload.json`. Los nombres de paso del arnés siguen siendo `seed_scrape`, `enrich`, `score`, `dedupe` y `export`. La Etapa 0 es la puerta de intake delante de esa secuencia.
+
+## 3. Arnés de orquestación agnóstico de plataforma (Platform-Agnostic Orchestration Harness)
 
 El arnés está implementado en `agent/harness/` y es la capa que ejecuta el embudo. El orden de los pasos, las transiciones y el corte de la sesión viven en código. El LLM no dirige la tubería: en cada etapa recibe un contexto acotado y devuelve un JSON que el arnés valida contra un esquema estricto. Si el JSON no encaja, el paso falla o se reintenta dentro del tope; el modelo no elige la siguiente acción ni lanza búsquedas por su cuenta.
 
@@ -132,9 +231,12 @@ CLI: `python scripts/run_harness.py --demo`. Dashboard: panel del arnés en `/da
 
 ```mermaid
 flowchart TD
+  stage0["Etapa 0: recogida de datos del cliente / paquete de campaña"]
+  review["Paquete de campaña revisado"]
   subgraph codigo [Pasos deterministas definidos en codigo]
     seed["seed scrape"] --> enrich["enrich"] --> score["score"] --> dedupe["dedupe"] --> export["export"]
   end
+  stage0 --> review --> seed
 
   subgraph etapa [En cada etapa el LLM solo rellena un esquema]
     ctx["Contexto acotado de la etapa"]
@@ -179,20 +281,22 @@ flowchart TD
 
 | Pieza | Qué hace | Límite |
 |---|---|---|
-| Pasos deterministas | `seed scrape` → `enrich` → `score` → `dedupe` → `export`. El orden y las transiciones están en `agent/harness/steps.py` (`HARNESS_STEPS`). `scripts/run_harness.py` recorre esa tabla. El embudo de empresa de la sección 3 instancia esas etapas con puertas extra (match ICP, Apollo, QA, segmentos); esas puertas también viven en código. | El prompt deja de decidir el siguiente paso. |
+| Pasos deterministas | `seed scrape` → `enrich` → `score` → `dedupe` → `export`. El orden y las transiciones están en `agent/harness/steps.py` (`HARNESS_STEPS`). `scripts/run_harness.py` recorre esa tabla. El embudo de empresa de la sección 4 instancia esas etapas con puertas extra (match ICP, Apollo, QA, segmentos); esas puertas también viven en código. La Etapa 0 queda delante de esta secuencia y no es un paso del arnés. | El prompt deja de decidir el siguiente paso. |
 | Esquemas estrictos por paso | Cada paso tiene un modelo Pydantic v2 en `agent/harness/schemas.py` (`extra=forbid`). Claves de control como `next_step` o `tool_calls` se rechazan. Un JSON inválido admite como máximo 1–2 reparaciones, contadas contra el tope. | El LLM queda limitado a rellenar el esquema: no decide la siguiente acción ni lanza búsquedas por su cuenta. |
 | Límite duro y corte de sesión | `agent/harness/guard.py` cuenta cada llamada a LLM, Apollo, Apify, Firecrawl y Treg. Al alcanzar `HARNESS_MAX_TOOL_CALLS` o `HARNESS_MAX_SPEND_USD` se mata la sesión, se conservan los JSON parciales y `summary.json` anota llamadas usadas frente al tope, motivo de parada y coste/ahorro estimado. | Al llegar al tope, la sesión se cierra. |
 | Capa adaptadora ligera | `agent/integrations/llm_adapter.py` es un único `complete()` hacia ChatGPT/OpenAI, Claude/Anthropic, Grok, Gemini o un modelo local vía Ollama/vLLM/LM Studio. Si faltan credenciales, falla al momento. Si `LLM_PROVIDER` no está definido, la etapa web sigue usando `WEBSITE_PROVIDERS` (Gemini Flash y, si falla, OpenAI mini). | El pipeline habla con el adaptador, y el adaptador habla con el proveedor elegido. |
 
 El ahorro por lead sale de esas cuatro piezas juntas: menos llamadas, ninguna búsqueda improvisada y un corte automático cuando el presupuesto de la ejecución se agota.
 
-## 3. Flujo paso a paso
+## 4. Flujo paso a paso
 
-De la semilla a la entrega, el embudo de empresa escribe un CSV por etapa. Cada rechazo queda en su propio archivo para poder auditarlo.
+La Etapa 0 escribe y revisa el paquete de campaña. Tras esa puerta, el embudo de empresa escribe un CSV por etapa, de la semilla a la entrega. Cada rechazo queda en su propio archivo para poder auditarlo.
 
 ```mermaid
 flowchart TD
-  intake["Brief, icp.json, seed_sources.json, enrichment_plan.json"]
+  stage0["Etapa 0: recogida de datos del cliente / paquete de campaña"]
+  review["Revisado: icp.md, icp.json, offer.md, proofs.md, lead_magnets.md, campaign_brief.md"]
+  intake["Paquete máquina: icp.json, seed_sources.json, enrichment_plan.json"]
   seed["Semilla: CSV, SERP, Maps o empresas de LinkedIn"]
   s1["01_raw_seeds.csv"]
   match["match_campaign_icp.py"]
@@ -214,7 +318,7 @@ flowchart TD
   s8["08_outreach_segments.csv"]
   out["CSV de la ejecucion, hoja y handoff JSON"]
 
-  intake --> seed --> s1 --> match
+  stage0 --> review --> intake --> seed --> s1 --> match
   match --> s2
   match --> r2
   s2 --> dedupe
@@ -230,6 +334,7 @@ flowchart TD
 
 | Paso | Script | Artefacto | Qué decide |
 |---|---|---|---|
+| 0. Recogida de datos del cliente / intake | Revisión del operador sobre el paquete de campaña | `icp.md`, `icp.json`, `offer.md`, `proofs.md`, `lead_magnets.md`, `campaign_brief.md` | Puerta: no hay semillas, scraping ni enriquecimiento hasta que el paquete esté completo y revisado. Los archivos quedan en `data/clients/<client_slug>/` (gitignored) y en Drive privado. |
 | 1. Semilla | `scripts/run_seed_source.py` | `01_raw_seeds.csv` | Una fila por empresa: nombre, web, ubicación, sector, URL de origen. SERP: un dominio registrable; los directorios, redes, portales de empleo y TLD de gobierno o educación salen por las exclusiones integradas. El resto de exclusiones va en `config.exclude_domains` de esa campaña. Maps exige web. |
 | 2. Match ICP | `scripts/match_campaign_icp.py` | `02_icp_matched.csv`, `02_icp_rejected.csv` | Reglas deterministas de `icp.json`: sector, tamaño, geo, títulos, keywords. Sin LLM. |
 | 3. Dedupe y puerta | `scripts/stage_dedupe.py` | `03_deduped.csv`, `03_pre_apollo_rejected.csv` | Dedupe del lote. Después, la puerta previa a Apollo: tamaño, megaempresa, reclutador y dominios ya intentados. También la comprobación de la web de la semilla. |
@@ -250,7 +355,8 @@ Las campañas con `campaign_type: talent_search` usan `scripts/run_talent_campai
 
 ```mermaid
 flowchart LR
-  t1["T01_raw_people.csv"] --> t2["T02_deduped.csv"]
+  stage0["Etapa 0: paquete de campaña revisado"] --> t1["T01_raw_people.csv"]
+  t1 --> t2["T02_deduped.csv"]
   t2 --> t3["T03_icp_matched.csv"]
   t3 --> t4["T04_profiles.csv"]
   t4 --> t5["T05_apollo_contactable.csv"]
@@ -263,7 +369,7 @@ Fuentes de semilla: `people_csv_ingest` y `linkedin_people`.
 
 Un lead de empresa se considera entregable cuando Apollo ha revelado el email personal y ha devuelto el LinkedIn del decisor. El descubrimiento de la empresa ocurre antes, con semillas web o CSV. El teléfono es un módulo aparte y asíncrono: `scripts/request_apollo_phone_reveals.py` y `scripts/import_apollo_phone_webhooks.py`.
 
-## 4. Transformación de datos y entrega a otros agentes
+## 5. Transformación de datos y entrega a otros agentes
 
 Cada etapa aplana el registro un poco más. La fila que sale hacia otros agentes ya no es una semilla: es un lead con empresa, persona, prueba de origen y señales públicas.
 
@@ -280,11 +386,13 @@ Cada etapa aplana el registro un poco más. La fila que sale hacia otros agentes
 ```mermaid
 flowchart LR
   subgraph leadgen [Lead Gen]
+    stage0["Paquete de campaña de la Etapa 0"]
     stages["stages 04 a 08"]
     camp["campaign.json, icp.json, enrichment_plan.json, run_payload.json"]
     handoff["run_id_handoff.json"]
     sheet["Libro Google Sheets"]
   end
+  stage0 --> camp
 
   subgraph consumidores [Agentes que leen la entrega]
     email["TBO Email agent"]
@@ -356,7 +464,7 @@ Lead Gen no llama al bot. Deja los artefactos. El bot no debe lanzar un segundo 
 
 Al publicar, se copian los valores planos a las rutas del contrato. No se inventan emails ni teléfonos para rellenar una ruta vacía.
 
-## 5. Esquema estandarizado de presentación en Google Sheets
+## 6. Esquema estandarizado de presentación en Google Sheets
 
 ### Por qué una forma común, con sitio para cada vertical
 
@@ -484,6 +592,7 @@ Cada pull request que edite este archivo añade una fila arriba, con la fecha y 
 
 | Fecha | Cambio |
 |---|---|
+| 23 dic 2026 | Etapa 0 de recogida de datos del cliente / intake formalizada como puerta del paquete de campaña revisado, antes de `seed_scrape → enrich → score → dedupe → export`. |
 | 22 dic 2026 | Exportación canónica `lead_record.schema.json` y exportador estandarizado de 5 pestañas implementados. |
 | 22 dic 2026 | Arnés implementado: pasos en código, adaptador de proveedores, esquemas estrictos, tope de tool calls y controles en el dashboard. |
 | 22 dic 2026 | Versión en inglés (`lead-gen-workflow.en.md`) y enlaces cruzados con el documento en español. |

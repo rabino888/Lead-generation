@@ -1,15 +1,25 @@
 # Lead Generation Agent
 
-B2B **lead intelligence pipeline** for operators: turn a client brief into
-contactable decision-maker lists, with clear cost tracking per list.
+B2B **lead intelligence pipeline** for operators: gather and review the client
+campaign pack first, then turn that pack into contactable decision-maker lists,
+with clear cost tracking per list.
 
-**Save time & money per lead with any LLM.** Step order lives in code
-(`seed_scrape → enrich → score → dedupe → export`). The model only fills JSON
-for the current step. A hard tool-call cap kills the session before a local or
-cloud model can loop and burn credits.
+**Stage 0 — Client Data-Gathering / Intake** is the first stage. No sourcing,
+scraping, or enrichment runs until the campaign pack is complete and reviewed.
+The pack lives in gitignored `data/clients/<client_slug>/` and a private Drive
+folder: `icp.md` + `icp.json`, `offer.md`, `proofs.md`, `lead_magnets.md`, and
+`campaign_brief.md`. Details: [docs/lead-gen-workflow.en.md](docs/lead-gen-workflow.en.md)
+and [docs/lead-gen-workflow.md](docs/lead-gen-workflow.md).
 
-**What it does:** curated company seeds → deterministic ICP match → Apollo email +
-LinkedIn reveal → website/LinkedIn enrichment → keyword scoring → Sheets/CSV delivery.
+**Save time & money per lead with any LLM.** After Stage 0, step order lives in
+code (`seed_scrape → enrich → score → dedupe → export`). Those harness step
+names stay unchanged. The model only fills JSON for the current step. A hard
+tool-call cap kills the session before a local or cloud model can loop and burn
+credits.
+
+**What it does:** Stage 0 client campaign pack → curated company seeds →
+deterministic ICP match → Apollo email + LinkedIn reveal → website/LinkedIn
+enrichment → keyword scoring → Sheets/CSV delivery.
 
 **What it is not:** outreach copy, email sequences, or CRM sync. It gathers pitch
 intelligence (roles, hiring signals, site content, LinkedIn activity).
@@ -21,15 +31,17 @@ shared code defaults.
 
 | Concept | Meaning |
 |---------|---------|
-| **Client** | The company you work for (`tbomedia`, `automata`, …) |
+| **Stage 0 / Intake** | Client Data-Gathering. Builds and reviews the campaign pack before any seed, scrape, or enrich run |
+| **Client** | The company you work for. Public docs use a generic `<client_slug>`; live names stay in local `data/` |
 | **ICP** | Reusable targeting rules (titles, geo, size, industries). One ICP can power many campaigns |
-| **Campaign / generated list** | One funnel run: seeds → stages → delivered leads + cost |
+| **Campaign / generated list** | One funnel run after Stage 0: seeds → stages → delivered leads + cost |
 
 Canonical disk layout (see [DATA-LAYOUT.md](DATA-LAYOUT.md)):
 
 ```
-data/clients/{client_id}/
-  icps/{icp_id}/          # library ICP
+data/clients/<client_slug>/
+  icp.md / offer.md / proofs.md / lead_magnets.md / campaign_brief.md   # Stage 0 pack
+  icps/{icp_id}/          # library ICP (`icp.json`)
   campaigns/{campaign_id}/  # list run (campaign.json → icp_id)
 ```
 
@@ -73,10 +85,11 @@ cp .env.example .env   # fill keys only when you leave demo mode
 python scripts/run_harness.py --demo
 ```
 
-That walks `seed_scrape → enrich → score → dedupe → export` on fictional
-companies, writes `summary.json`, `lead_records.jsonl` (validated against
-`schemas/lead_record.schema.json`), a 5-tab workbook, and never asks the model
-what to do next.
+That walks the execution harness `seed_scrape → enrich → score → dedupe → export`
+on fictional companies, writes `summary.json`, `lead_records.jsonl` (validated
+against `schemas/lead_record.schema.json`), a 5-tab workbook, and never asks the
+model what to do next. Live campaigns still require a reviewed Stage 0 pack
+before those steps run.
 
 ```bash
 python scripts/export_lead_records.py --demo --output-dir /tmp/lead-export
@@ -108,20 +121,41 @@ After a finished or stopped run writes CSV artifacts, **Download CSV** fetches
 `GET /dashboard/api/harness/{run_id}/leads.csv` (optional `tab` for the other
 standard sheet tabs).
 
-### 4. Create a campaign (portal)
+### 4. Stage 0 — Client Data-Gathering / Intake
+
+Complete and review the campaign pack **before** creating seeds or running any
+stage CLI. Store it locally under gitignored `data/clients/<client_slug>/` and
+keep a private Drive copy. Do not commit these files.
+
+1. **ICP** (`icp.md` + `icp.json`): verticals, geographies, company size/revenue,
+   primary and secondary buyer personas/titles, exclusions, buying triggers.
+2. **Core Offer** (`offer.md`): value proposition, pillars, differentiators,
+   pricing/terms constraints, persona-specific outbound angles.
+3. **Proofs** (`proofs.md`): verified case studies with exact metrics, approved
+   testimonials, certifications, partner/capacity stats, public review ratings.
+   No fabricated claims.
+4. **Lead Magnets** (`lead_magnets.md`): verified existing free assets, kept
+   separate from recommended low-friction outbound angles.
+5. **Campaign brief** (`campaign_brief.md`): channels, language and tone, sender
+   identity and legal/compliance details, CTA/calendar link, suppression/DNC
+   lists, smoke-test and QA approval criteria.
+
+### 5. Create a campaign (portal)
 
 1. Open `/builder?new=1` (or **Build new campaign** on the ledger).
 2. Choose **existing or new client**.
 3. Choose **new ICP** or **use existing ICP** (library under that client).
-4. Name the campaign/list (e.g. `Headhunting US 1-50`).
+4. Name the campaign/list with a generic vertical label (e.g. `B2B services US 1-50`).
 5. Optional brief — local heuristics prefill ICP fields (no paid LLM for ICP).
-6. Draft full Automata-depth `icp.json` in Cursor / Claude Code against the campaign
+6. Draft a full-depth `icp.json` in Cursor / Claude Code against the campaign
    folder (skill: `icp-draft`, SOP: [SOP-ICP-PLANNING.md](SOP-ICP-PLANNING.md)).
 7. **Reload ICP from disk** → configure enrichment modules → save plan.
 
-Gold shape: `automata_us_rnd` ICP under `data/clients/automata/`.
+### 6. Run the deterministic funnel
 
-### 5. Run the deterministic funnel
+Run these steps only after Stage 0 is complete and reviewed. The harness still
+executes `seed_scrape → enrich → score → dedupe → export`; the stage CLIs below
+are the inspectable company-funnel form of that pipeline.
 
 ```powershell
 python scripts/run_seed_source.py --campaign {campaign_id}
@@ -163,13 +197,13 @@ python scripts/serve_cost_dashboard.py
 **Generated lists** on the ledger only show campaigns that have been executed
 (stage CSVs and/or cost data). New ICPs appear under the client’s **Existing ICPs**.
 
-### 6. Tests
+### 7. Tests
 
 ```powershell
 python -m pytest tests/ -q
 ```
 
-### 7. Main API (optional)
+### 8. Main API (optional)
 
 ```powershell
 uvicorn main:app --reload
@@ -225,8 +259,8 @@ tests/
 | [REQUIREMENTS.md](REQUIREMENTS.md) | Functional requirements |
 | [ROADMAP.md](ROADMAP.md) | Built vs planned |
 | [SECURITY.md](SECURITY.md) | Secrets and reporting |
-| [docs/lead-gen-workflow.md](docs/lead-gen-workflow.md) | Lead Gen flow, architecture, and Google Sheets schema (Spanish) |
-| [docs/lead-gen-workflow.en.md](docs/lead-gen-workflow.en.md) | Lead Gen flow, architecture, and Google Sheets schema (English) |
+| [docs/lead-gen-workflow.md](docs/lead-gen-workflow.md) | Stage 0 intake, Lead Gen flow, architecture, and Google Sheets schema (Spanish) |
+| [docs/lead-gen-workflow.en.md](docs/lead-gen-workflow.en.md) | Stage 0 intake, Lead Gen flow, architecture, and Google Sheets schema (English) |
 
 [docs/lead-gen-workflow.md](docs/lead-gen-workflow.md) and [docs/lead-gen-workflow.en.md](docs/lead-gen-workflow.en.md) are tracked. Other files under `docs/` stay local and gitignored. The pipeline does not read them.
 
